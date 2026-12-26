@@ -1057,6 +1057,7 @@ var D = null;             // the whole app dataset (this device's merged view)
 var fbRoot = null, fbPub = null, fbPriv = null;
 var fbReady = false;
 var privLoaded = false;   // private node fetched on this device
+var privLoadFailed = false; // private fetch denied/failed (rules: admin-only) — admins unknown, NOT empty
 var privListening = false;
 var syncStatus = "local"; // local | connecting | live | error
 /* REST fallback state: when the SDK's first live snapshot never arrives,
@@ -1422,6 +1423,7 @@ function datedRecordsToArray(v){
   return arr;
 }
 function mergePrivate(priv){
+  privLoadFailed = false;
   if(!priv) { privLoaded = true; return; }
   if(priv.admins) D.admins = priv.admins;
   if(priv.adminUids!==undefined && priv.adminUids!==null) D.adminUids = priv.adminUids;
@@ -1935,7 +1937,8 @@ function loadPrivateViaRest(){
     mergePrivate(val); renderFromSync();
   }).catch(function(){
     // Never leave the admin login waiting on a stuck connection.
-    privLoaded = true; renderFromSync();
+    // A denied read means admins exist behind the rules — unknown, not empty.
+    privLoaded = true; privLoadFailed = true; renderFromSync();
   });
 }
 
@@ -1949,7 +1952,7 @@ function ensurePrivateLoaded(){
   fbPriv.once("value").then(function(snap){
     mergePrivate(snap.val());
     renderFromSync();
-  }).catch(function(){});
+  }).catch(function(){ privLoadFailed = true; });
   // If the SDK stays stuck, pull the private node over REST instead, so
   // the admin login never waits on a connection that never completes.
   setTimeout(function(){ if(!privLoaded) loadPrivateViaRest(); }, 4000); armAdminLoadTimeout();
@@ -1963,7 +1966,7 @@ function armAdminLoadTimeout(){
   if(privLoaded || adminLoadTimer) return;
   adminLoadTimer = setTimeout(function(){
     adminLoadTimer = null;
-    if(!privLoaded){ privLoaded = true; renderFromSync(); }
+    if(!privLoaded){ privLoaded = true; privLoadFailed = true; renderFromSync(); }
   }, 5000);
 }
 function startPrivateListening(){
@@ -9026,7 +9029,7 @@ function loginHtml(){
   // device where admins exist in Firebase but have not loaded yet.
   var privStillLoading = !!(fbPriv && !privLoaded);
   if(privStillLoading) ensurePrivateLoaded();
-  var needsSetup = !privStillLoading && D.admins.length===0;
+  var needsSetup = !privStillLoading && !privLoadFailed && D.admins.length===0 && !(D.students && D.students.length);
   var html = "";
   if(needsSetup){
     html += '<section class="card"><h2 class="sec-title">'+icon("lock")+' প্রধান অ্যাডমিন অ্যাকাউন্ট তৈরি করুন</h2>'
@@ -11486,15 +11489,38 @@ document.addEventListener("submit", function(e){
     if(fbPriv && !privLoaded){ ensurePrivateLoaded(); toast("অ্যাডমিন তথ্য লোড হচ্ছে — একটু পর আবার চেষ্টা করুন"); return; }
     var ph=normPhone(v("phone")), pw2=v("password");
     var adm=D.admins.filter(function(a){ return a.phone===ph; })[0];
-    if(!adm){ toast("এই ফোন নম্বরে কোনো অ্যাডমিন অ্যাকাউন্ট পাওয়া যায়নি"); return; }
-    if(adm.active===false){ toast("এই অ্যাকাউন্টটি নিষ্ক্রিয় করা আছে"); return; }
     var finishAdminLogin = function(){
       sessionPhone=ph; try{ localStorage.setItem(SESSION_KEY,ph); }catch(err){}
       startPrivateListening();
       promoteAdminUidRequests();
       syncNativeDeviceFlags();
-      ui.adminSection="notices"; ui.tab="admin"; render(); toast("লগইন হয়েছে — স্বাগতম, "+adm.name);
+      ui.adminSection="notices"; ui.tab="admin"; render(); toast("লগইন হয়েছে — স্বাগতম, "+(adm?adm.name:""));
     };
+    if(!adm){
+      /* Fresh device: the private node (admin records) is readable only
+         by a signed-in admin, so no admin record is loaded yet. Sign in
+         through Firebase Auth first, then fetch the private node and
+         verify this phone really is an admin. */
+      if(!authAvailable){ toast("এই ফোন নম্বরে কোনো অ্যাডমিন অ্যাকাউন্ট পাওয়া যায়নি"); return; }
+      toast("লগইন যাচাই হচ্ছে…");
+      authSignInAttempt(ph, pw2, function(res){
+        if(!res || !res.ok){ toast("ফোন নম্বর বা পাসওয়ার্ড মিলছে না — অ্যাডমিন অ্যাকাউন্টের পুরনো ফোন নম্বর ও পাসওয়ার্ড দিন"); return; }
+        var afterPriv = function(){
+          adm=D.admins.filter(function(a){ return a.phone===ph; })[0];
+          if(!adm){ authSignOut(); toast("এই ফোন নম্বরটি অ্যাডমিন নয়"); return; }
+          if(adm.active===false){ authSignOut(); toast("এই অ্যাকাউন্টটি নিষ্ক্রিয় করা আছে"); return; }
+          adm.authUid = res.uid;
+          sessionPhone=ph; ensureAdminUidRecorded();
+          finishAdminLogin();
+        };
+        privLoaded=false;
+        if(restMode && fbDbUrl){ restGet("private").then(function(val){ mergePrivate(val); afterPriv(); }).catch(function(){ privLoaded=true; privLoadFailed=true; toast("অ্যাডমিন তথ্য আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); }); }
+        else if(fbPriv){ fbPriv.once("value").then(function(snap){ mergePrivate(snap.val()); afterPriv(); }).catch(function(){ privLoaded=true; privLoadFailed=true; toast("অ্যাডমিন তথ্য আনা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); }); }
+        else { toast("সার্ভারে যুক্ত হওয়া যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); }
+      });
+      return;
+    }
+    if(adm.active===false){ toast("এই অ্যাকাউন্টটি নিষ্ক্রিয় করা আছে"); return; }
     /* Auth first: it is the identity the security rules trust. */
     if(authAvailable){
       authSignInAttempt(ph, pw2, function(res){
