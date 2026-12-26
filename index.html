@@ -5783,8 +5783,47 @@ function entryHtml(s){
     + '<p class="dim small" style="margin:14px 0 0">শিক্ষার্থী: নিজের হাজিরা, রেজাল্ট ও ফি দেখতে লগইন করুন — নতুন শিক্ষার্থী নিজে রেজিস্ট্রেশন করতে পারবে।<br/>শিক্ষক: ফোন নম্বর ও পাসওয়ার্ড দিয়ে লগইন করুন — ক্লাস রুটিন, হাজিরা, হোমওয়ার্ক ও পরীক্ষার রুটিন দিতে পারবেন।</p></section>' + entryAboutHtml(s) + '</div></main>';
 }
 
+/* Preserve typed form values across re-renders: a background sync can
+   rebuild the page while someone is typing (e.g. tapping the password
+   eye flushes a held sync render), which used to wipe phone/password. */
+function snapshotFormValues(){
+  var snap=[];
+  try{
+    var els=appEl.querySelectorAll("input,textarea,select");
+    for(var i=0;i<els.length;i++){
+      var el=els[i];
+      if(el.type==="file" || el.type==="submit" || el.type==="button") continue;
+      var form=el.closest("form");
+      snap.push({ form:form?form.getAttribute("data-form"):"", name:el.name||"", id:el.id||"", idx:i,
+                  value:el.value, checked:!!el.checked, pwShown:(el.type==="text" && el.closest(".pw-wrap")) });
+    }
+  }catch(e){}
+  return snap;
+}
+function restoreFormValues(snap){
+  if(!snap || !snap.length) return;
+  try{
+    var els=appEl.querySelectorAll("input,textarea,select");
+    snap.forEach(function(it){
+      if(!it.value && !it.checked) return;
+      var match=null;
+      for(var i=0;i<els.length;i++){
+        var el=els[i];
+        var form=el.closest("form");
+        var fk=form?form.getAttribute("data-form"):"";
+        if(it.id && el.id===it.id){ match=el; break; }
+        if(it.name && el.name===it.name && fk===it.form){ match=el; break; }
+      }
+      if(!match) return;
+      if(match.type==="checkbox" || match.type==="radio") match.checked=it.checked;
+      else if(match.value!==it.value) match.value=it.value;
+      if(it.pwShown && match.type==="password") match.type="text";
+    });
+  }catch(e){}
+}
 function render(){
   if(!D) return;
+  var __formSnap=snapshotFormValues();
   restoreTeacherSession();
   if(ui.forceEntry || (!isGuardian() && !isAdmin() && !isTeacher())){
     ui.forceEntry = false;
@@ -5793,6 +5832,7 @@ function render(){
     adSlotsStash();
     appEl.innerHTML = entryHtml(D.settings);
     adSlotsRestore();
+    restoreFormValues(__formSnap);
     afterRender();
     return;
   }
@@ -5839,6 +5879,7 @@ function render(){
   adSlotsStash();
   appEl.innerHTML = html;
   adSlotsRestore();
+  restoreFormValues(__formSnap);
   afterRender();
 }
 
