@@ -10078,18 +10078,14 @@ function adminAdminsHtml(){
       + '<label class="f"><span>গোপন শব্দ (তার রিকভারির জন্য)</span><input type="text" name="secret" required / aria-label="গোপন শব্দ" /></label>'
       + '<button type="submit" class="btn wide">সহ-অ্যাডমিন যোগ করুন</button></form>';
   }
-  html += '<h3 style="margin:18px 0 6px">আমার পাসওয়ার্ড বদলান — '+esc(me.name)+'</h3>'
-    + '<form data-form="change-pw">'
-    + '<label class="f"><span>বর্তমান পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="current" required / aria-label="বর্তমান পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+"</button></span></label>"
-    + '<label class="f"><span>নতুন পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="password" required / aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+"</button></span></label>"
-    + '<label class="f"><span>নতুন গোপন শব্দ (ঐচ্ছিক — খালি রাখলে আগেরটাই থাকবে)</span><input type="text" name="secret" / aria-label="গোপন শব্দ" /></label>'
-    + '<button type="submit" class="btn wide">পাসওয়ার্ড বদলান</button></form>'
-    + '<h3 style="margin:18px 0 6px">আমার ফোন নম্বর বদলান — '+esc(me.name)+'</h3>'
-    + '<p class="dim small">নতুন ফোন নম্বর আর বর্তমান পাসওয়ার্ড দিন। বদলানোর পর থেকে নতুন নম্বর দিয়েই অ্যাডমিন লগইন করতে হবে, পাসওয়ার্ড আগেরটাই থাকবে।</p>'
-    + '<form data-form="change-admin-phone">'
-    + '<label class="f"><span>নতুন ফোন নম্বর</span><input type="tel" name="newphone" required placeholder="01XXXXXXXXX" aria-label="নতুন ফোন নম্বর" /></label>'
+  html += '<h3 style="margin:18px 0 6px">আমার নম্বর ও পাসওয়ার্ড বদলান — '+esc(me.name)+'</h3>'
+    + '<p class="dim small">এক জায়গা থেকেই ফোন নম্বর আর পাসওয়ার্ড বদলান। বর্তমান পাসওয়ার্ড দিন, তারপর নতুন পাসওয়ার্ড আর ফোন নম্বর দিন। শুধু একটা বদলাতে চাইলে অন্যটা আগেরটাই রেখে দিন। বদলানোর পর নতুন নম্বর + নতুন পাসওয়ার্ড দিয়ে লগইন করতে হবে।</p>'
+    + '<form data-form="change-admin-credentials">'
     + '<label class="f"><span>বর্তমান পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="current" required aria-label="বর্তমান পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+"</button></span></label>"
-    + '<button type="submit" class="btn wide">ফোন নম্বর বদলান</button></form></section>';
+    + '<label class="f"><span>নতুন পাসওয়ার্ড (খালি রাখলে আগেরটাই থাকবে)</span><span class="pw-wrap"><input type="password" name="password" aria-label="নতুন পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+"</button></span></label>"
+    + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="newphone" required value="'+esc(me.phone)+'" placeholder="01XXXXXXXXX" aria-label="ফোন নম্বর" /></label>'
+    + '<label class="f"><span>নতুন গোপন শব্দ (ঐচ্ছিক — খালি রাখলে আগেরটাই থাকবে)</span><input type="text" name="secret" aria-label="গোপন শব্দ" /></label>'
+    + '<button type="submit" class="btn wide">নম্বর ও পাসওয়ার্ড বদলান</button></form></section>';
   return html;
 }
 
@@ -12142,6 +12138,31 @@ document.addEventListener("submit", function(e){
     hashPw(ph4, v("password")).then(function(h){
       D.admins.push({ name:v("name"), phone:ph4, pwHash:h, secret:v("secret").toLowerCase(), isPrimary:false, active:true });
       render(); toastAfter(save(), "সহ-অ্যাডমিন যোগ হয়েছে");
+    });
+  }
+  else if(kind==="change-admin-credentials"){
+    var meC=currentAdmin(); if(!meC) return;
+    var curPwC=v("current"), newPwC=v("password")||curPwC, newPhC=normPhone(v("newphone"))||meC.phone;
+    if(!newPhC || newPhC.length<11){ toast("সঠিক ফোন নম্বর দিন"); return; }
+    if(newPhC!==meC.phone && D.admins.some(function(a){ return a.phone===newPhC; })){ toast("এই নম্বরে আরেকজন অ্যাডমিন আছেন"); return; }
+    verifyAdminPassword(meC, curPwC, function(pwOk){
+      if(!pwOk){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
+      hashPw(newPhC, newPwC).then(function(h2){
+        prepareNewAdminAuth(newPhC, newPwC, function(newUid){
+          var oldPhC=meC.phone, oldHashC=meC.pwHash;
+          if(newUid){ D.adminUids=D.adminUids||{}; D.adminUids[newUid]=true; meC.authUid=newUid; }
+          meC.phone=newPhC; meC.pwHash=h2; sessionPhone=newPhC;
+          if(v("secret")) meC.secret=v("secret").toLowerCase();
+          try{ localStorage.setItem(SESSION_KEY,newPhC); }catch(err){}
+          save().then(function(ok){
+            if(!ok){ meC.phone=oldPhC; meC.pwHash=oldHashC; sessionPhone=oldPhC;
+              try{ localStorage.setItem(SESSION_KEY,oldPhC); }catch(err){}
+              render(); toast("সংরক্ষণ হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
+            render(); toast("নম্বর ও পাসওয়ার্ড বদলানো হয়েছে — এখন থেকে "+newPhC+" আর নতুন পাসওয়ার্ড দিয়ে লগইন করুন");
+            linkAdminAuth(meC, newPwC);
+          });
+        });
+      });
     });
   }
   else if(kind==="change-pw"){
