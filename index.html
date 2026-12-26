@@ -1032,7 +1032,7 @@ function defaultData(){
       dailyQuizPrizes:{ first:"", second:"", third:"" } },
     classes: CLASSES_DEFAULT.slice(),
     notices:[], students:[], teachers:[], attendance:{}, attendanceBy:{}, results:[], fees:[],
-    opinions:[], complaints:[], teacherMessages:[], guardianMessages:{}, calls:{}, meetings:[], deletionRequests:[],
+    opinions:[], lessons:[], complaints:[], teacherMessages:[], guardianMessages:{}, calls:{}, meetings:[], deletionRequests:[],
     routines:[], homework:[], exams:[], teacherLeaves:[], teacherAttendance:{}, cctvLink:"",
     quizzes:[], quizAttempts:[],
     admins:[], guardians:[], teacherAccounts:[], adminUids:{}
@@ -1549,7 +1549,7 @@ function mergeFreshData(freshPub, freshPriv){
   var before = ""; try{ before = stableSig(D); }catch(e){}
   if(freshPub && freshPub.settings){
     var bp = lastKnownPublic || {};
-    ["students","teachers","notices","routines","homework","exams","opinions","meetings","quizzes"].forEach(function(c){
+    ["students","teachers","notices","routines","homework","exams","opinions","lessons","meetings","quizzes"].forEach(function(c){
       var preserve = c==="students" ? ["guardianPhone","guardianPhones","fatherName","motherName","idNumber"]
         : c==="teachers" ? ["phone"] : [];
       D[c] = mergeCollection(D[c], freshPub[c], bp[c], preserve);
@@ -5983,6 +5983,7 @@ function mainContentHtml(s){
   else if(ui.tab==="quiz") html += quizHtml();
   else if(ui.tab==="dailyquiz") html += dailyQuizHtml();
   else if(ui.tab==="teacheratt") html += teacherAttendanceHtml();
+  else if(ui.tab==="lessons") html += lessonsHtml();
   else if(ui.tab==="opinions") html += opinionsHtml();
   else if(ui.tab==="complaints") html += complaintsHtml();
   else if(ui.tab==="privacy") html += privacyHtml();
@@ -6050,7 +6051,7 @@ function mastheadHtml(s){
       ["quiz","trophy","কুইজ প্রতিযোগিতা"],
       ["dailyquiz","trophy","🎡 সাপ্তাহিক কুইজ"],
       ["teacheratt","users","শিক্ষক হাজিরা"],
-      ["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]
+      ["lessons","grad","বিষয় সমাধান"],["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]
     ];
     menu = '<button type="button" class="menu-scrim" data-act="close-menu" aria-label="মেনু বন্ধ করুন"></button>'
       + '<div class="menu-panel" role="menu"><p class="menu-head">সব অপশন এক জায়গায়</p><div class="menu-grid">'
@@ -6632,6 +6633,54 @@ function apkSheetHtml(){
    Opinions are public by design: they ride the normal synced public
    data, so a submitted opinion appears on every phone, and an admin
    can delete any of them (delete button shows for admins only). */
+
+/* ---------------- class-wise lesson videos (YouTube) ----------------
+   Admin publishes a video per class + subject; a logged-in student
+   sees ONLY their own class's videos, thumbnail first, tap opens the
+   YouTube video. Other classes' content never shows to them. */
+function youtubeId(url){
+  var m=String(url||"").match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
+  return m?m[1]:"";
+}
+function lessonsHtml(){
+  var html='<h2 class="sec-title">'+icon("grad")+' বিষয় সমাধান — বুঝতে পারছি না</h2>';
+  var myClass="";
+  if(isGuardian()){ var mine=myChildren(); if(mine.length) myClass=mine[0].className; }
+  if(isAdmin()){
+    html+='<section class="card"><h2 class="sec-title" style="font-size:15px">'+icon("plus")+' নতুন ভিডিও যোগ করুন</h2>'
+      +'<form data-form="add-lesson">'
+      +'<label class="f"><span>ক্লাস</span><select name="className" required aria-label="ক্লাস">'+D.classes.map(function(c){return '<option value="'+esc(c)+'">'+esc(c)+"</option>";}).join("")+"</select></label>"
+      +'<label class="f"><span>বিষয়</span><select name="subject" aria-label="বিষয়"><option>গণিত</option><option>ইংরেজি</option><option>বিজ্ঞান</option><option>বাংলা</option><option>সমাজবিজ্ঞান</option><option>অন্যান্য</option></select></label>'
+      +'<label class="f"><span>ভিডিওর শিরোনাম</span><input type="text" name="title" required placeholder="যেমন: ভগ্নাংশের যোগ-বিয়োগ সহজে" aria-label="শিরোনাম" /></label>'
+      +'<label class="f"><span>YouTube লিংক</span><input type="url" name="url" required placeholder="https://youtube.com/watch?v=..." aria-label="YouTube লিংক" /></label>'
+      +'<button type="submit" class="btn wide">ভিডিও প্রকাশ করুন</button></form>'
+      +'<p class="dim small">থাম্বনেইল YouTube থেকে নিজে নিজে আসবে। প্রতিটি ক্লাসের শিক্ষার্থী শুধু নিজের ক্লাসের ভিডিওই দেখবে।</p></section>';
+  } else if(!isGuardian() && !isTeacher()){
+    return html+'<div class="card empty">আগে শিক্ষার্থী হিসেবে লগইন করুন — তাহলে শুধু আপনার ক্লাসের ভিডিওগুলো এখানে দেখা যাবে।</div>';
+  }
+  var list=(D.lessons||[]).filter(function(l){
+    if(isAdmin()||isTeacher()) return true;
+    return myClass && l.className===myClass;
+  });
+  if(myClass && !isAdmin()) html+='<p class="dim small" style="margin-top:0">শুধু আপনার ক্লাস ('+esc(myClass)+')-এর ভিডিও দেখানো হচ্ছে। যে বিষয়টা বুঝতে পারছেন না, থাম্বনেইলে চাপ দিলেই YouTube-এ ভিডিওটা খুলবে।</p>';
+  if(!list.length) return html+'<div class="card empty">এখনো এই ক্লাসের কোনো ভিডিও প্রকাশ হয়নি। শীঘ্রই আসছে।</div>';
+  var subjects=[]; list.forEach(function(l){ if(subjects.indexOf(l.subject||"অন্যান্য")<0) subjects.push(l.subject||"অন্যান্য"); });
+  subjects.forEach(function(sub){
+    html+='<h3 style="margin:16px 0 8px">'+esc(sub)+'</h3>';
+    list.filter(function(l){return (l.subject||"অন্যান্য")===sub;}).forEach(function(l){
+      var vid=youtubeId(l.url);
+      html+='<article class="notice" style="padding:0;overflow:hidden">'
+        +'<a href="'+esc(l.url)+'" target="_blank" rel="noopener" style="display:block;text-decoration:none;color:inherit">'
+        +(vid?'<img src="https://img.youtube.com/vi/'+esc(vid)+'/hqdefault.jpg" alt="" style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover" />':"")
+        +'<div style="padding:12px"><h3 style="font-size:15px;margin:0">'+esc(l.title)+'</h3>'
+        +'<div class="meta">'+esc(l.className)+' • '+esc(l.subject||"")+' • ▶ YouTube-এ দেখুন</div></div></a>'
+        +(isAdmin()?'<div class="row-btns" style="padding:0 12px 12px"><button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="lesson" data-id="'+esc(l.id)+'" data-label="এই ভিডিওটি সরিয়ে দেবেন?">অ্যাডমিন: সরান</button></div>':"")
+        +"</article>";
+    });
+  });
+  return html;
+}
+
 function opinionsHtml(){
   var html = '<h2 class="sec-title">'+icon("chat")+' শিক্ষার্থীদের মতামত</h2>';
   html += '<p class="dim small" style="margin-top:0">আপনার লেখাপড়া কেমন হচ্ছে, প্রতিষ্ঠানের শিক্ষাগত মান কেমন — আপনার মতামত এখানে লিখুন। সব শিক্ষার্থী এখানে সবার মতামত দেখতে পাবেন।</p>';
@@ -10942,6 +10991,7 @@ document.addEventListener("click", function(e){
       D.classes=D.classes.filter(function(c){ return c!==cd.id; });
       if(ui.attClass===cd.id) ui.attClass=""; if(ui.studentClass===cd.id) ui.studentClass="সব ক্লাস";
     }
+    else if(cd.kind==="lesson"){ D.lessons=(D.lessons||[]).filter(function(x){ return x.id!==cd.id; }); }
     else if(cd.kind==="admin"){
       if(!isPrimaryAdmin()){ toast("শুধু প্রধান অ্যাডমিন সহ-অ্যাডমিন সরাতে পারেন"); render(); return; }
       D.admins=D.admins.filter(function(a){ return a.phone!==cd.id || a.isPrimary; });
@@ -12175,6 +12225,13 @@ document.addEventListener("submit", function(e){
     if(!fRoll){ toast("রোল নম্বর লিখুন"); return; }
     D.fees.unshift({ id:uid(), studentId:v("studentId"), studentName:fName, roll:fRoll, className:v("feeClass")||"", month:v("month"), amount:Number(v("amount"))||0, status:v("status")||"paid", createdAt:new Date().toISOString() });
     render(); toastAfter(save(), "ফি-এর হিসাব সংরক্ষণ হয়েছে");
+  }
+  else if(kind==="add-lesson"){
+    if(!isAdmin()){ toast("শুধু অ্যাডমিন ভিডিও যোগ করতে পারেন"); return; }
+    if(!youtubeId(v("url"))){ toast("সঠিক YouTube লিংক দিন"); return; }
+    D.lessons=D.lessons||[];
+    D.lessons.unshift({ id:uid(), className:v("className"), subject:v("subject"), title:v("title"), url:v("url"), createdAt:new Date().toISOString() });
+    render(); toastAfter(save(), "ভিডিও প্রকাশ হয়েছে — ওই ক্লাসের শিক্ষার্থীরা এখন দেখতে পাবে");
   }
   else if(kind==="add-admin"){
     if(!isPrimaryAdmin()){ toast("শুধু প্রধান অ্যাডমিন সহ-অ্যাডমিন যোগ করতে পারেন"); return; }
