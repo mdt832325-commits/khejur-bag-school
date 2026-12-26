@@ -2140,6 +2140,24 @@ function promoteAdminUidRequests(){
   if(restMode && fbDbUrl){ restGet("adminUidRequests").then(apply).catch(function(){}); return; }
   fbRoot.child("adminUidRequests").once("value").then(function(snap){ apply(snap.val()); }).catch(function(){});
 }
+function prepareNewAdminAuth(newPhone, pw, cb){
+  try{
+    if(!window.firebase || !firebase.auth){ cb(null); return; }
+    var cfg=getFbConfig(); if(!cfg){ cb(null); return; }
+    var app2=firebase.initializeApp(cfg, "school-phone-change-"+Date.now());
+    var auth2=firebase.auth(app2);
+    var done=function(uid){ try{ auth2.signOut(); }catch(e){} try{ app2.delete(); }catch(e){} cb(uid||null); };
+    auth2.createUserWithEmailAndPassword(authEmailFor(newPhone), authDerivedPw(newPhone, pw))
+      .then(function(cred){ done(cred.user.uid); })
+      .catch(function(err){
+        if(err && err.code==="auth/email-already-in-use"){
+          auth2.signInWithEmailAndPassword(authEmailFor(newPhone), authDerivedPw(newPhone, pw))
+            .then(function(cred){ done(cred.user.uid); })
+            .catch(function(){ done(null); });
+        } else done(null);
+      });
+  }catch(e){ cb(null); }
+}
 function linkAdminAuth(adm, pw){
   if(!adm || !authAvailable) return;
   authEnsureUser(adm.phone, pw, function(res){
@@ -11519,6 +11537,12 @@ document.addEventListener("submit", function(e){
         if(!res || !res.ok){ toast("ফোন নম্বর বা পাসওয়ার্ড মিলছে না — অ্যাডমিন অ্যাকাউন্টের পুরনো ফোন নম্বর ও পাসওয়ার্ড দিন"); return; }
         var afterPriv = function(){
           adm=D.admins.filter(function(a){ return a.phone===ph; })[0];
+          if(!adm && D.adminUids && D.adminUids[res.uid]){
+            /* Phone number was changed: this Auth identity is already a
+               listed admin, so accept and adopt the current admin phone. */
+            adm=D.admins.filter(function(a){ return a.isPrimary; })[0] || D.admins[0];
+            if(adm) ph=adm.phone;
+          }
           if(!adm){ authSignOut(); toast("এই ফোন নম্বরটি অ্যাডমিন নয়"); return; }
           if(adm.active===false){ authSignOut(); toast("এই অ্যাকাউন্টটি নিষ্ক্রিয় করা আছে"); return; }
           adm.authUid = res.uid;
@@ -12090,7 +12114,9 @@ document.addEventListener("submit", function(e){
     hashPw(mePh.phone, curPw).then(function(h){
       if(h!==mePh.pwHash){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
       hashPw(newPh, curPw).then(function(h2){
+       prepareNewAdminAuth(newPh, curPw, function(newUid){
         var oldPh=mePh.phone, oldHash=mePh.pwHash;
+        if(newUid){ D.adminUids=D.adminUids||{}; D.adminUids[newUid]=true; mePh.authUid=newUid; }
         mePh.phone=newPh; mePh.pwHash=h2; sessionPhone=newPh;
         try{ localStorage.setItem(SESSION_KEY,newPh); }catch(err){}
         save().then(function(ok){
@@ -12100,6 +12126,7 @@ document.addEventListener("submit", function(e){
           render(); toast("ফোন নম্বর বদলানো হয়েছে — এখন থেকে "+newPh+" দিয়ে লগইন করুন");
           linkAdminAuth(mePh, curPw);
         });
+       });
       });
     });
   }
