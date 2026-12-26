@@ -6165,6 +6165,20 @@ function homeHtml(s){
       + '<div class="row-btns" style="justify-content:center"><button type="button" class="btn gold" style="font-size:18px;padding:12px 26px" data-act="open-apk">⬇️ আপডেট করুন</button></div></div>';
   }
   html += meetingCardHtml();
+  /* পরিচিতি ভিডিও — big card right after login on home; admin can
+     swap the video any time from Settings (promoVideo link). */
+  if(isGuardian() || isTeacher() || isAdmin()){
+    var _promo=(D.settings && D.settings.promoVideo) || "app-promo-reel-26dec.mp4";
+    var _pvid=youtubeId(_promo);
+    html += '<div class="card" style="border:3px solid var(--gold-strong);margin-bottom:14px;padding:14px;text-align:center">'
+      + '<div style="font-size:24px;font-weight:800;line-height:1.3">🎬 আমাদের অ্যাপে যা যা পাবেন</div>'
+      + '<p class="dim" style="margin:8px 0 12px">এক মিনিটে দেখে নিন — হাজিরা, রেজাল্ট, বিষয় সমাধান আর YouTube ফ্রি পাঠ, সব এক অ্যাপে!</p>'
+      + (_pvid
+          ? '<a href="'+esc(_promo)+'" target="_blank" rel="noopener" style="display:block;max-width:360px;margin:0 auto;text-decoration:none"><img src="https://img.youtube.com/vi/'+esc(_pvid)+'/hqdefault.jpg" alt="" style="width:100%;border-radius:16px;display:block;aspect-ratio:9/16;object-fit:cover" /><span class="btn gold" style="margin-top:10px;font-size:18px;padding:12px 26px">▶ ভিডিওটা দেখুন</span></a>'
+          : '<video controls playsinline preload="metadata" style="width:100%;max-width:360px;border-radius:16px;display:block;margin:0 auto;background:#000" src="'+esc(_promo)+'"></video>')
+      + '</div>';
+  }
+
   /* Weekly quiz — big entry card at the top of home (2026-11-21): the
      dailyquiz tab sits far right in the scrolling tab bar, so students
      kept missing it (and tapped the trophy "রেজাল্ট ও ফি" tab instead).
@@ -10208,6 +10222,7 @@ function adminSettingsHtml(){
     + '<label class="f"><span>স্কুলের নাম (বাংলা)</span><input type="text" name="nameBn" value="'+esc(s.nameBn)+'" / aria-label="স্কুলের নাম (বাংলা)" /></label>'
     + '<label class="f"><span>নাম (English)</span><input type="text" name="nameEn" value="'+esc(s.nameEn)+'" / aria-label="নাম (English)" /></label>'
     + '<label class="f"><span>স্লোগান / ট্যাগলাইন</span><input type="text" name="tagline" value="'+esc(s.tagline)+'" / aria-label="স্লোগান" /></label>'
+    + '<label class="f"><span>হোমের পরিচিতি ভিডিও লিংক (খালি রাখলে আগেরটাই চলবে)</span><input type="url" name="promoVideo" value="'+esc(s.promoVideo||"")+'" placeholder="YouTube বা MP4 লিংক" aria-label="পরিচিতি ভিডিও লিংক" /></label>'
     + '<label class="f"><span>ঠিকানা</span><input type="text" name="address" value="'+esc(s.address)+'" / aria-label="ঠিকানা" /></label>'
     + '<button type="submit" class="btn wide">তথ্য সংরক্ষণ করুন</button></form></section>';
 
@@ -12330,7 +12345,7 @@ document.addEventListener("submit", function(e){
   }
   else if(kind==="settings"){
     if(photoDecoding["logo"]){ toast("ছবি তৈরি হচ্ছে — একটু অপেক্ষা করুন"); return; }
-    D.settings.nameBn=v("nameBn")||SCHOOL_NAME; D.settings.nameEn=v("nameEn"); D.settings.tagline=v("tagline"); D.settings.address=v("address");
+    D.settings.nameBn=v("nameBn")||SCHOOL_NAME; D.settings.nameEn=v("nameEn"); D.settings.tagline=v("tagline"); D.settings.promoVideo=v("promoVideo"); D.settings.address=v("address");
     if(ui.pendingLogo){ D.settings.logoUrl=ui.pendingLogo; ui.pendingLogo=""; }
     render(); toastAfter(save(), "স্কুলের তথ্য সংরক্ষণ হয়েছে");
   }
