@@ -5741,7 +5741,7 @@ function entryHtml(s){
   var name = (s && s.nameBn) || "অ্যাপ";
   var en = (s && s.nameEn) || "";
   var logo = (s && s.logoUrl) ? safeImg(s.logoUrl) : "";
-  var head = '<div class="entry-hero">' + '<button type="button" class="theme-btn" data-act="toggle-theme" aria-label="ডার্ক / লাইট মোড"><span class="moon">🌙</span><span class="sun">☀️</span></button>' + (logo ? '<img class="entry-hero-logo" src="'+logo+'" alt="" />' : '<div class="entry-hero-logo" aria-hidden="true">🎓</div>') + '<h1 class="entry-hero-name">'+esc(name)+'</h1>' + (en ? '<p class="entry-hero-en">'+esc(en)+'</p>' : "") + '<div class="entry-hero-chips"><span class="entry-hero-chip">✦ ডিজিটাল স্কুল</span><span class="entry-hero-chip">স্থাপিত ২০১২</span></div></div>';
+  var head = '<div class="entry-hero">' + '<button type="button" class="theme-btn" data-act="toggle-theme" aria-label="ডার্ক / লাইট মোড"><span class="moon">🌙</span><span class="sun">☀️</span></button>' + (logo ? '<img class="entry-hero-logo" src="'+logo+'" alt="" data-act="secret-admin" />' : '<div class="entry-hero-logo" aria-hidden="true" data-act="secret-admin">🎓</div>') + '<h1 class="entry-hero-name" data-act="secret-admin">'+esc(name)+'</h1>' + (en ? '<p class="entry-hero-en">'+esc(en)+'</p>' : "") + '<div class="entry-hero-chips"><span class="entry-hero-chip">✦ ডিজিটাল স্কুল</span><span class="entry-hero-chip">স্থাপিত ২০১২</span></div></div>';
   if(ui.entryMode==="guardian"){
     return '<main><div class="wrap">' + head + '<p style="text-align:center;margin:6px 0 12px"><button type="button" class="mini-btn" data-act="entry-back">\u2190 ফিরে যান</button></p>' + guardianLoginHtml() + '</div></main>';
   }
@@ -5757,12 +5757,12 @@ function entryHtml(s){
   return '<main><div class="wrap">' + head
     + '<section class="card role-card"><h2 class="sec-title" style="justify-content:center">স্বাগতম! আপনি কে?</h2>'
     + '<p class="dim" style="margin:0 0 14px">ঢুকতে আপনার ধরন বেছে নিন —</p>'
-    + '<div class="role-grid">'
+    + '<div class="role-grid" style="grid-template-columns:repeat('+(ui.showAdminTile?3:2)+',1fr)">'
     + '<button type="button" class="role-tile" data-act="entry-pick" data-mode="guardian"><b>👨‍🎓 শিক্ষার্থী</b></button>'
     + '<button type="button" class="role-tile" data-act="entry-pick" data-mode="teacher"><b>👨‍🏫 শিক্ষক</b></button>'
-    + '<button type="button" class="role-tile role-admin" data-act="entry-pick" data-mode="admin"><b>🔐 অ্যাডমিন</b></button>'
+    + (ui.showAdminTile ? '<button type="button" class="role-tile role-admin" data-act="entry-pick" data-mode="admin"><b>🔐 অ্যাডমিন</b></button>' : '')
     + '</div>'
-    + '<p class="dim small" style="margin:14px 0 0">শিক্ষার্থী: নিজের হাজিরা, রেজাল্ট ও ফি দেখতে লগইন করুন — নতুন হলে সাইন আপ করুন, আর নতুন শিক্ষার্থী নিজে রেজিস্ট্রেশনও করতে পারবে।<br/>শিক্ষক: ফোন নম্বর ও পাসওয়ার্ড দিয়ে লগইন করুন — ক্লাস রুটিন, হাজিরা, হোমওয়ার্ক ও পরীক্ষার রুটিন দিতে পারবেন।<br/>অ্যাডমিন: ফোন নম্বর ও পাসওয়ার্ড দিয়ে লগইন করুন।</p></section>' + entryAboutHtml(s) + '</div></main>';
+    + '<p class="dim small" style="margin:14px 0 0">শিক্ষার্থী: নিজের হাজিরা, রেজাল্ট ও ফি দেখতে লগইন করুন — নতুন শিক্ষার্থী নিজে রেজিস্ট্রেশন করতে পারবে।<br/>শিক্ষক: ফোন নম্বর ও পাসওয়ার্ড দিয়ে লগইন করুন — ক্লাস রুটিন, হাজিরা, হোমওয়ার্ক ও পরীক্ষার রুটিন দিতে পারবেন।</p></section>' + entryAboutHtml(s) + '</div></main>';
 }
 
 function render(){
@@ -10715,6 +10715,12 @@ document.addEventListener("click", function(e){
   }
   else if(act==="guardian-mode"){ ui.guardianMode=el.getAttribute("data-mode")||"login"; ui.guardianForgot=false; render(); }
   else if(act==="entry-pick"){ ui.entryMode=el.getAttribute("data-mode")||"guardian"; if(ui.entryMode==="admin") ensurePrivateLoaded(); render(); window.scrollTo(0,0); }
+  else if(act==="secret-admin"){
+    var nowTs=Date.now();
+    if(!ui.secretTapAt || nowTs-ui.secretTapAt>3000){ ui.secretTaps=0; }
+    ui.secretTapAt=nowTs; ui.secretTaps=(ui.secretTaps||0)+1;
+    if(ui.secretTaps>=5 && !ui.showAdminTile){ ui.showAdminTile=true; ui.secretTaps=0; render(); }
+  }
   else if(act==="entry-back"){ ui.entryMode=null; render(); window.scrollTo(0,0); }
   else if(act==="guardian-forgot"){ ui.guardianForgot=true; render(); window.scrollTo(0,0); }
   else if(act==="guardian-forgot-back"){ ui.guardianForgot=false; render(); window.scrollTo(0,0); }
