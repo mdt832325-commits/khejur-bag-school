@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261226-1237" />
+<meta name="app-version" content="20261226-1322" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -6214,7 +6214,7 @@ function homeHtml(s){
      latest lesson videos with thumbnails right on the notice panel. */
   if(isGuardian() || isTeacher() || isAdmin()){
     var _myCls=""; if(isGuardian()){ var _mine=myChildren(); if(_mine.length) _myCls=_mine[0].className; }
-    var _lessons=(D.lessons||[]).filter(function(l){ return (isAdmin()||isTeacher()) ? true : (_myCls && l.className===_myCls); }).slice(0,3);
+    var _lessons=allLessons().filter(function(l){ return (isAdmin()||isTeacher()) ? true : (_myCls && l.className===_myCls); }).slice(0,3);
     html += '<div class="card" style="border:3px solid #059669;background:#ecfdf5;margin-bottom:14px;padding:16px;text-align:center">'
       + '<div style="font-size:24px;font-weight:800;line-height:1.3;color:#065f46">📚 বিষয় সমাধান — বুঝতে পারছি না</div>'
       + '<p style="margin:8px 0 12px;color:#047857">'+(_myCls && !isAdmin() ? "শুধু আপনার ক্লাস ("+esc(_myCls)+")-এর ভিডিও — গণিত, ইংরেজি, বিজ্ঞান। থাম্বনেইলে চাপ দিলেই ভিডিও খুলবে!" : "ক্লাস অনুযায়ী গণিত, ইংরেজি, বিজ্ঞানের ভিডিও সমাধান — থাম্বনেইলে চাপ দিলেই ভিডিও খুলবে!")+'</p>';
@@ -6696,6 +6696,20 @@ function youtubeId(url){
   var m=String(url||"").match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
   return m?m[1]:"";
 }
+
+/* Built-in lessons (school YouTube @OurSchool2012) — always shown to
+   their class even before admin adds more from the panel. */
+var BUILTIN_LESSONS=[
+  {id:"builtin-circle-9", className:"নবম", subject:"গণিত", title:"বৃত্তের স্পর্শক ও পরিবৃত্ত | সম্পাদ্য ৬, ৭, ৮, ৯ | অধ্যায় ৮", url:"https://youtu.be/YTZpoEow5eA"},
+  {id:"builtin-circle-10", className:"দশম", subject:"গণিত", title:"বৃত্তের স্পর্শক ও পরিবৃত্ত | সম্পাদ্য ৬, ৭, ৮, ৯ | অধ্যায় ৮", url:"https://youtu.be/YTZpoEow5eA"}
+];
+function allLessons(){
+  var mine=(D.lessons||[]).slice();
+  BUILTIN_LESSONS.forEach(function(b){
+    if(!mine.some(function(l){ return l.url===b.url && l.className===b.className; })) mine.push(b);
+  });
+  return mine;
+}
 function lessonsHtml(){
   var html='<h2 class="sec-title">'+icon("grad")+' বিষয় সমাধান — বুঝতে পারছি না</h2>';
   var myClass="";
@@ -6712,7 +6726,7 @@ function lessonsHtml(){
   } else if(!isGuardian() && !isTeacher()){
     return html+'<div class="card empty">আগে শিক্ষার্থী হিসেবে লগইন করুন — তাহলে শুধু আপনার ক্লাসের ভিডিওগুলো এখানে দেখা যাবে।</div>';
   }
-  var list=(D.lessons||[]).filter(function(l){
+  var list=allLessons().filter(function(l){
     if(isAdmin()||isTeacher()) return true;
     return myClass && l.className===myClass;
   });
@@ -6728,7 +6742,7 @@ function lessonsHtml(){
         +(vid?'<img src="https://img.youtube.com/vi/'+esc(vid)+'/hqdefault.jpg" alt="" style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover" />':"")
         +'<div style="padding:12px"><h3 style="font-size:15px;margin:0">'+esc(l.title)+'</h3>'
         +'<div class="meta">'+esc(l.className)+' • '+esc(l.subject||"")+' • ▶ YouTube-এ দেখুন</div></div></a>'
-        +(isAdmin()?'<div class="row-btns" style="padding:0 12px 12px"><button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="lesson" data-id="'+esc(l.id)+'" data-label="এই ভিডিওটি সরিয়ে দেবেন?">অ্যাডমিন: সরান</button></div>':"")
+        +((isAdmin() && String(l.id).indexOf("builtin-")!==0)?'<div class="row-btns" style="padding:0 12px 12px"><button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="lesson" data-id="'+esc(l.id)+'" data-label="এই ভিডিওটি সরিয়ে দেবেন?">অ্যাডমিন: সরান</button></div>':"")
         +"</article>";
     });
   });
