@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261226-1400-lock" />
+<meta name="app-version" content="20261226-1435-acctcard" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -130,6 +130,17 @@ html.dark .pill.gold{background:#2c1a0e}
 .person b{display:block}
 .person small{display:block;color:var(--dim)}
 .person .chev{margin-left:auto;color:var(--dim)}
+.person.acct-card{flex-direction:column;align-items:stretch;gap:8px;overflow:hidden}
+.acct-head{display:flex;gap:12px;align-items:center;min-width:0}
+.acct-head>span:last-child{min-width:0;overflow-wrap:anywhere}
+.acct-card form,.acct-card .filter-row{width:100%;min-width:0;margin:0}
+.acct-card select{flex:1 1 100%;min-width:0;max-width:100%}
+.acct-btns{display:flex;gap:8px;flex-wrap:wrap}
+.acct-btns .mini-btn{flex:0 1 auto}
+.person{min-width:0;max-width:100%}
+.person>span{min-width:0}
+select{max-width:100%}
+
 .detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .detail-box{background:var(--surface-alt);border-radius:16px;padding:12px}
 .detail-box h4{margin:0 0 8px;font-size:14px;display:flex;gap:6px;align-items:center}
@@ -7602,11 +7613,13 @@ function adminGuardiansHtml(){
   if(!list.length) html += '<div class="card empty">এখনো কোনো শিক্ষার্থী অ্যাকাউন্ট তৈরি হয়নি।</div>';
   html += list.map(function(g){
     var kids = D.students.filter(function(s){ return studentHasGuardianPhone(s, g.phone); });
-    return '<div class="person" style="cursor:default"><span class="avatar-fallback">'+icon("users")+'</span>'
-      + "<span><b>"+esc(g.phone)+"</b><small>"+(kids.length ? kids.map(function(k){ return esc(k.name)+" (রোল "+esc(bnNum(Number(k.roll)||k.roll))+" • "+esc(k.className)+")"; }).join(", ") : "এই ফোনে এখনো কোনো শিক্ষার্থী নিবন্ধিত নেই")+"</small></span>"
-      + (kids.length ? kids.map(function(k){ return '<div class="dim small" style="margin:2px 0">যুক্ত: '+esc(k.name)+' ('+esc(k.className)+' • রোল '+esc(bnNum(Number(k.roll)||k.roll))+') <button type="button" class="mini-btn danger" data-act="guardian-unlink" data-phone="'+esc(g.phone)+'" data-student="'+esc(k.id)+'">যুক্তি বাতিল করুন</button></div>'; }).join("") : "")
-      + '<form data-form="guardian-link" data-phone="'+esc(g.phone)+'" style="margin-top:6px"><div class="filter-row"><select name="studentId" aria-label="শিক্ষার্থী বাছুন"><option value="">— শিক্ষার্থীর সঙ্গে যুক্ত করুন —</option>'+studentOptionsGrouped("")+'</select><button type="submit" class="btn small">যুক্ত করুন</button></div></form>' 
-      + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="guardian" data-id="'+esc(g.phone)+'" data-label="এই শিক্ষার্থী অ্যাকাউন্ট মুছে ফেলবেন?">মুছুন</button></div>';
+    return '<div class="person acct-card" style="cursor:default"><div class="acct-head"><span class="avatar-fallback">'+icon("users")+'</span>'
+      + "<span><b>"+esc(g.phone)+"</b><small>"+(kids.length ? kids.map(function(k){ return esc(k.name)+" (রোল "+esc(bnNum(Number(k.roll)||k.roll))+" • "+esc(k.className)+")"; }).join(", ") : "এই ফোনে এখনো কোনো শিক্ষার্থী নিবন্ধিত নেই")+"</small></span></div>"
+      + (kids.length ? kids.map(function(k){ return '<div class="dim small" style="margin:2px 0">যুক্ত: '+esc(k.name)+' ('+esc(k.className)+' • রোল '+esc(bnNum(Number(k.roll)||k.roll))+')</div>'; }).join("") : "")
+      + '<form data-form="guardian-link" data-phone="'+esc(g.phone)+'"><div class="filter-row"><select name="studentId" aria-label="শিক্ষার্থী বাছুন"><option value="">— শিক্ষার্থীর সঙ্গে যুক্ত করুন —</option>'+studentOptionsGrouped("")+'</select></div>'
+      + '<div class="acct-btns"><button type="submit" class="btn small">যুক্ত করুন</button>'
+      + (kids.length ? kids.map(function(k){ return '<button type="button" class="mini-btn danger" data-act="guardian-unlink" data-phone="'+esc(g.phone)+'" data-student="'+esc(k.id)+'">যুক্তি বাতিল করুন</button>'; }).join("") : "")
+      + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="guardian" data-id="'+esc(g.phone)+'" data-label="এই শিক্ষার্থী অ্যাকাউন্ট মুছে ফেলবেন?">মুছুন</button></div></form></div>';
   }).join("");
   html += '</section><section class="card"><h2 class="sec-title">'+icon("refresh")+' শিক্ষার্থীর পাসওয়ার্ড রিসেট (অ্যাডমিন)</h2>'
     + '<p class="dim small">শিক্ষার্থী পাসওয়ার্ড ভুলে গেলে এখানে তার ফোন নম্বর আর নতুন পাসওয়ার্ড দিন — নতুন পাসওয়ার্ড হ্যাশ আকারে বসবে।</p>'
