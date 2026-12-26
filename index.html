@@ -2162,11 +2162,30 @@ function prepareNewAdminAuth(newPhone, pw, cb){
    fallback (hash can go stale after a phone-number change or reset,
    while Auth still knows the real password). */
 function verifyAdminPassword(adm, pw, cb){
-  hashPw(adm.phone, pw).then(function(h){
-    if(h===adm.pwHash){ cb(true); return; }
-    if(!authAvailable){ cb(false); return; }
-    authSignInAttempt(adm.phone, pw, function(res){ cb(!!(res && res.ok)); });
-  });
+  /* The password may still belong to the OLD phone identity (record
+     phone changed, Auth identity not yet re-linked): try the record
+     phone and the phone inside the current Auth session's email. */
+  var phones=[adm.phone];
+  try{ var _a=getFbAuth();
+    if(_a && _a.currentUser && _a.currentUser.email){
+      var emPhone=normPhone(String(_a.currentUser.email).split("@")[0]);
+      if(emPhone && phones.indexOf(emPhone)<0) phones.push(emPhone);
+    } }catch(e){}
+  var i=0;
+  (function nextHash(){
+    if(i>=phones.length){ nextAuth(0); return; }
+    hashPw(phones[i++], pw).then(function(h){
+      if(h===adm.pwHash){ cb(true); return; }
+      nextHash();
+    });
+  })();
+  function nextAuth(j){
+    if(!authAvailable || j>=phones.length){ cb(false); return; }
+    authSignInAttempt(phones[j], pw, function(res){
+      if(res && res.ok){ cb(true); return; }
+      nextAuth(j+1);
+    });
+  }
 }
 function linkAdminAuth(adm, pw){
   if(!adm || !authAvailable) return;
