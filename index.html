@@ -2158,6 +2158,16 @@ function prepareNewAdminAuth(newPhone, pw, cb){
       });
   }catch(e){ cb(null); }
 }
+/* Verify an admin's current password: hash first, Firebase Auth as
+   fallback (hash can go stale after a phone-number change or reset,
+   while Auth still knows the real password). */
+function verifyAdminPassword(adm, pw, cb){
+  hashPw(adm.phone, pw).then(function(h){
+    if(h===adm.pwHash){ cb(true); return; }
+    if(!authAvailable){ cb(false); return; }
+    authSignInAttempt(adm.phone, pw, function(res){ cb(!!(res && res.ok)); });
+  });
+}
 function linkAdminAuth(adm, pw){
   if(!adm || !authAvailable) return;
   authEnsureUser(adm.phone, pw, function(res){
@@ -12136,8 +12146,8 @@ document.addEventListener("submit", function(e){
   }
   else if(kind==="change-pw"){
     var me=currentAdmin(); if(!me) return;
-    hashPw(me.phone, v("current")).then(function(h){
-      if(h!==me.pwHash){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
+    verifyAdminPassword(me, v("current"), function(pwOk){
+      if(!pwOk){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
       hashPw(me.phone, v("password")).then(function(h2){
         me.pwHash=h2;
         // Keep the Firebase Auth password in step when this admin is Auth-signed-in.
@@ -12152,8 +12162,8 @@ document.addEventListener("submit", function(e){
     if(!newPh || newPh.length<11){ toast("সঠিক নতুন ফোন নম্বর দিন"); return; }
     if(newPh===mePh.phone){ toast("এটাই আপনার বর্তমান নম্বর"); return; }
     if(D.admins.some(function(a){ return a.phone===newPh; })){ toast("এই নম্বরে আরেকজন অ্যাডমিন আছেন"); return; }
-    hashPw(mePh.phone, curPw).then(function(h){
-      if(h!==mePh.pwHash){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
+    verifyAdminPassword(mePh, curPw, function(pwOk){
+      if(!pwOk){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
       hashPw(newPh, curPw).then(function(h2){
        prepareNewAdminAuth(newPh, curPw, function(newUid){
         var oldPh=mePh.phone, oldHash=mePh.pwHash;
