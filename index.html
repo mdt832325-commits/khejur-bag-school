@@ -5750,6 +5750,7 @@ var ui = {
 
 function isAdmin(){ return !!sessionPhone && D.admins.some(function(a){ return a.phone===sessionPhone && a.active!==false; }); }
 function currentAdmin(){ return D.admins.filter(function(a){ return a.phone===sessionPhone; })[0] || null; }
+function isPrimaryAdmin(){ var m=currentAdmin(); return !!(m && m.isPrimary); }
 function publicStudent(s){
   return { id:s.id, name:s.name, roll:s.roll, className:s.className, photo:s.photo||"" };
 }
@@ -10084,12 +10085,12 @@ function adminAdminsHtml(){
     return '<div class="list-row"><div class="grow"><b>'+esc(a.name)+(isMe?" (আপনি)":"")+'</b><small>'+esc(a.phone)+" • "+(a.isPrimary?"প্রধান অ্যাডমিন":"সহ-অ্যাডমিন")+(a.active===false?" • নিষ্ক্রিয়":"")+'</small></div>'
       + (me.isPrimary && !a.isPrimary ? '<button type="button" class="mini-btn" data-act="admin-reset-pw" data-phone="'+esc(a.phone)+'">পাসওয়ার্ড রিসেট</button>'
         + '<button type="button" class="mini-btn" data-act="admin-toggle" data-phone="'+esc(a.phone)+'">'+(a.active===false?"সক্রিয় করুন":"নিষ্ক্রিয় করুন")+"</button>"
-        + '<button type="button" class="mini-btn" data-act="admin-promote" data-phone="'+esc(a.phone)+'">প্রধান করুন</button>'
         + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="admin" data-id="'+esc(a.phone)+'" data-label="এই সহ-অ্যাডমিনকে সরিয়ে দেবেন?">সরান</button>' : "")
       + "</div>";
   }).join("");
-  if(D.admins.length < 2){
+  if(D.admins.length < 2 && me.isPrimary){
     html += '<h3 style="margin:16px 0 6px">নতুন সহ-অ্যাডমিন যোগ করুন</h3>'
+      + '<p class="dim small">সহ-অ্যাডমিন নিজে নিজে যোগ হতে পারবেন না — শুধু আপনি প্রধান অ্যাডমিন হিসেবে যোগ করতে পারবেন। তিনি দৈনন্দিন কাজ (নোটিশ, হাজিরা, রেজাল্ট, ফি) করতে পারবেন, কিন্তু অ্যাডমিন যোগ/সরানো বা স্কুলের সেটিংস বদলাতে পারবেন না, আর আপনাকে সরাতেও পারবেন না। আপনি চাইলে তাকে যেকোনো সময় সরিয়ে দিতে পারবেন।</p>'
       + '<form data-form="add-admin">'
       + '<label class="f"><span>নাম</span><input type="text" name="name" required / aria-label="নাম" /></label>'
       + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="phone" required / aria-label="ফোন নম্বর" /></label>'
@@ -10109,6 +10110,7 @@ function adminAdminsHtml(){
 }
 
 function adminSettingsHtml(){
+  if(!isPrimaryAdmin()) return '<section class="card"><h2 class="sec-title">'+icon("lock")+' সেটিংস</h2><p class="dim">স্কুলের সেটিংস শুধু প্রধান অ্যাডমিন বদলাতে পারেন।</p></section>';
   var s = D.settings;
   var cfg = getFbConfig();
   var html = '<section class="card"><h2 class="sec-title">'+icon("landmark")+' স্কুলের তথ্য</h2>'
@@ -10925,16 +10927,19 @@ document.addEventListener("click", function(e){
       if(ui.attClass===cd.id) ui.attClass=""; if(ui.studentClass===cd.id) ui.studentClass="সব ক্লাস";
     }
     else if(cd.kind==="admin"){
-      D.admins=D.admins.filter(function(a){ return a.phone!==cd.id; });
+      if(!isPrimaryAdmin()){ toast("শুধু প্রধান অ্যাডমিন সহ-অ্যাডমিন সরাতে পারেন"); render(); return; }
+      D.admins=D.admins.filter(function(a){ return a.phone!==cd.id || a.isPrimary; });
     }
     render(); toastAfter(save(), "মুছে ফেলা হয়েছে");
   }
   else if(act==="admin-toggle"){
+    if(!isPrimaryAdmin()){ toast("শুধু প্রধান অ্যাডমিন এটা করতে পারেন"); return; }
     var ph=el.getAttribute("data-phone");
     D.admins.forEach(function(a){ if(a.phone===ph) a.active = (a.active===false); });
     save(); render();
   }
   else if(act==="admin-promote"){
+    if(!isPrimaryAdmin()){ toast("শুধু প্রধান অ্যাডমিন এটা করতে পারেন"); return; }
     var ph2=el.getAttribute("data-phone");
     D.admins.forEach(function(a){ a.isPrimary = (a.phone===ph2); });
     render(); toastAfter(save(), "নতুন প্রধান অ্যাডমিন করা হয়েছে");
@@ -12151,8 +12156,9 @@ document.addEventListener("submit", function(e){
     render(); toastAfter(save(), "ফি-এর হিসাব সংরক্ষণ হয়েছে");
   }
   else if(kind==="add-admin"){
+    if(!isPrimaryAdmin()){ toast("শুধু প্রধান অ্যাডমিন সহ-অ্যাডমিন যোগ করতে পারেন"); return; }
     if(D.admins.length>=2){ toast("অ্যাডমিন লক করা — আর নতুন অ্যাডমিন নেওয়া যাবে না"); return; }
-    var ph4=v("phone");
+    var ph4=normPhone(v("phone"));
     if(D.admins.some(function(a){ return a.phone===ph4; })){ toast("এই ফোন নম্বর দিয়ে ইতিমধ্যে একজন অ্যাডমিন আছেন"); return; }
     hashPw(ph4, v("password")).then(function(h){
       D.admins.push({ name:v("name"), phone:ph4, pwHash:h, secret:v("secret").toLowerCase(), isPrimary:false, active:true });
@@ -12223,6 +12229,7 @@ document.addEventListener("submit", function(e){
     });
   }
   else if(kind==="settings"){
+    if(!isPrimaryAdmin()){ toast("শুধু প্রধান অ্যাডমিন সেটিংস বদলাতে পারেন"); return; }
     if(photoDecoding["logo"]){ toast("ছবি তৈরি হচ্ছে — একটু অপেক্ষা করুন"); return; }
     D.settings.nameBn=v("nameBn")||SCHOOL_NAME; D.settings.nameEn=v("nameEn"); D.settings.tagline=v("tagline"); D.settings.address=v("address");
     if(ui.pendingLogo){ D.settings.logoUrl=ui.pendingLogo; ui.pendingLogo=""; }
