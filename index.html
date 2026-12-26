@@ -6321,6 +6321,12 @@ function studentDetailHtml(st){
   html += '<div class="founder-card" style="margin-top:12px">'
     + (safeImg(st.photo)?'<img src="'+safeImg(st.photo)+'" alt="শিক্ষার্থীর ছবি" />':'<div class="avatar-fallback">'+icon("grad","lg")+"</div>")
     + '<div><span class="chip">'+esc(st.className)+'</span><h3>'+esc(st.name)+"</h3><p style='margin:2px 0 0'>রোল: "+esc(bnNum(Number(st.roll)||st.roll))+"</p></div></div>";
+  if(!isAdmin() && isMyChild(st)){
+    html += '<section class="card" style="margin-top:12px"><h2 class="sec-title" style="font-size:15px">'+icon("camera")+' আমার প্রোফাইল ছবি</h2>'
+      + '<p class="dim small" style="margin-top:0">নিজের ছবি দিয়ে প্রোফাইল সাজান। ছবি বেছে নিলেই সংরক্ষণ হয়ে যাবে।</p>'
+      + '<div class="row-btns"><button type="button" class="btn ghost small" data-act="photo-pick" data-kind="myphoto">🖼️ গ্যালারি থেকে ছবি দিন</button>'
+      + '<button type="button" class="btn ghost small" data-photo-camera="myphoto">📷 ক্যামেরায় ছবি তুলুন</button></div></section>';
+  }
   html += '<div class="detail-grid">';
   if(canSeePrivate){
     html += '<div class="detail-box"><h4>'+icon("calcheck")+' হাজিরা</h4>'
@@ -11376,6 +11382,11 @@ function handlePhotoAttachFile(file){
    the preview/thumbs, toast. (Lifted out of handlePhotoFile so the
    synchronous camera capture can use the exact same path.) */
 function applyPickedPhotoUrl(kind, url){
+  if(kind==="myphoto"){
+    var _st=D.students.filter(function(x){ return x.id===ui.myChildId; })[0];
+    if(!_st || !isMyChild(_st)){ toast("আগে নিজের প্রোফাইল খুলুন"); return; }
+    _st.photo=url; render(); toastAfter(save(), "আপনার প্রোফাইল ছবি সংরক্ষণ হয়েছে"); return;
+  }
   if(kind==="student") ui.pendingStudentPhoto=url;
   else if(kind==="teacher") ui.pendingTeacherPhoto=url;
   else if(kind==="founder") ui.pendingFounderPhoto=url;
