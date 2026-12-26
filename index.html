@@ -6086,7 +6086,7 @@ function mastheadHtml(s){
     + "</div></div></header>";
 }
 
-var TABS = [["home","megaphone","নোটিশ"],["students","grad","শিক্ষার্থী"],["attendance","calcheck","হাজিরা"],["mychild","trophy","রেজাল্ট ও ফি"],["guardianmsg","chat","বার্তা"],["teachers","users","শিক্ষক"],["teachermsg","chat","শিক্ষক বার্তা"],["routine","calcheck","ক্লাস রুটিন"],["homework","grad","হোমওয়ার্ক"],["exam","trophy","পরীক্ষা"],["quiz","trophy","কুইজ প্রতিযোগিতা"],["dailyquiz","trophy","🎡 সাপ্তাহিক কুইজ"],["teacheratt","users","শিক্ষক হাজিরা"],["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]];
+var TABS = [["home","megaphone","নোটিশ"],["students","grad","শিক্ষার্থী"],["attendance","calcheck","হাজিরা"],["mychild","trophy","রেজাল্ট ও ফি"],["guardianmsg","chat","বার্তা"],["teachers","users","শিক্ষক"],["teachermsg","chat","শিক্ষক বার্তা"],["routine","calcheck","ক্লাস রুটিন"],["homework","grad","হোমওয়ার্ক"],["exam","trophy","পরীক্ষা"],["quiz","trophy","কুইজ প্রতিযোগিতা"],["dailyquiz","trophy","🎡 সাপ্তাহিক কুইজ"],["teacheratt","users","শিক্ষক হাজিরা"],["lessons","grad","বিষয় সমাধান"],["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]];
 function tabbarHtml(){
   var tabs = TABS.slice();
   if(isAdmin() || ui.adminRevealed) tabs.push(["admin","lock","অ্যাডমিন"]);
@@ -6176,6 +6176,28 @@ function homeHtml(s){
       + '<div style="font-size:24px;font-weight:800;line-height:1.3;color:#4c1d95">🎡 সাপ্তাহিক কুইজ খেলুন</div>'
       + '<p style="margin:8px 0 12px;color:#6b21a8">প্রশ্নের উত্তর দিন, চাকা ঘুরান, পয়েন্ট জমিয়ে লিডারবোর্ডে উঠুন!</p>'
       + '<div class="row-btns" style="justify-content:center"><button type="button" class="btn gold" style="font-size:18px;padding:12px 26px" data-act="goto" data-tab="dailyquiz">🎡 কুইজ খেলুন</button></div></div>';
+  }
+
+  /* বিষয় সমাধান — big home card like the weekly quiz: own class's
+     latest lesson videos with thumbnails right on the notice panel. */
+  if(isGuardian() || isTeacher() || isAdmin()){
+    var _myCls=""; if(isGuardian()){ var _mine=myChildren(); if(_mine.length) _myCls=_mine[0].className; }
+    var _lessons=(D.lessons||[]).filter(function(l){ return (isAdmin()||isTeacher()) ? true : (_myCls && l.className===_myCls); }).slice(0,3);
+    html += '<div class="card" style="border:3px solid #059669;background:#ecfdf5;margin-bottom:14px;padding:16px;text-align:center">'
+      + '<div style="font-size:24px;font-weight:800;line-height:1.3;color:#065f46">📚 বিষয় সমাধান — বুঝতে পারছি না</div>'
+      + '<p style="margin:8px 0 12px;color:#047857">'+(_myCls && !isAdmin() ? "শুধু আপনার ক্লাস ("+esc(_myCls)+")-এর ভিডিও — গণিত, ইংরেজি, বিজ্ঞান। থাম্বনেইলে চাপ দিলেই ভিডিও খুলবে!" : "ক্লাস অনুযায়ী গণিত, ইংরেজি, বিজ্ঞানের ভিডিও সমাধান — থাম্বনেইলে চাপ দিলেই ভিডিও খুলবে!")+'</p>';
+    if(_lessons.length){
+      html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;text-align:left">'
+        + _lessons.map(function(l){ var _vid=youtubeId(l.url);
+            return '<a href="'+esc(l.url)+'" target="_blank" rel="noopener" style="text-decoration:none;color:#064e3b;background:#fff;border-radius:12px;overflow:hidden;display:block">'
+              + (_vid?'<img src="https://img.youtube.com/vi/'+esc(_vid)+'/hqdefault.jpg" alt="" style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover" />':"")
+              + '<div style="padding:8px 10px"><b style="font-size:14px;line-height:1.35;display:block">'+esc(l.title)+'</b>'
+              + '<small>'+esc(l.className)+' • '+esc(l.subject||"")+' • ▶ দেখুন</small></div></a>'; }).join("")
+        + '</div>';
+    } else {
+      html += '<p style="margin:0 0 12px;color:#047857">শীঘ্রই আপনার ক্লাসের ভিডিও আসছে।</p>';
+    }
+    html += '<div class="row-btns" style="justify-content:center;margin-top:12px"><button type="button" class="btn gold" style="font-size:18px;padding:12px 26px" data-act="goto" data-tab="lessons">📚 সব সমাধান দেখুন</button></div></div>';
   }
   html += photoStripHtml(s) + founderHtml(s);
   if(isTeacher()){
