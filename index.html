@@ -2140,7 +2140,7 @@ function promoteAdminUidRequests(){
   if(restMode && fbDbUrl){ restGet("adminUidRequests").then(apply).catch(function(){}); return; }
   fbRoot.child("adminUidRequests").once("value").then(function(snap){ apply(snap.val()); }).catch(function(){});
 }
-function prepareNewAdminAuth(newPhone, pw, cb){
+function prepareNewAdminAuth(newPhone, pw, oldPw, cb){
   try{
     if(!window.firebase || !firebase.auth){ cb(null); return; }
     var cfg=getFbConfig(); if(!cfg){ cb(null); return; }
@@ -2153,7 +2153,18 @@ function prepareNewAdminAuth(newPhone, pw, cb){
         if(err && err.code==="auth/email-already-in-use"){
           auth2.signInWithEmailAndPassword(authEmailFor(newPhone), authDerivedPw(newPhone, pw))
             .then(function(cred){ done(cred.user.uid); })
-            .catch(function(){ done(null); });
+            .catch(function(){
+              /* Identity exists with the OLD password: sign in with it
+                 and move it to the new password. */
+              if(!oldPw || oldPw===pw){ done(null); return; }
+              auth2.signInWithEmailAndPassword(authEmailFor(newPhone), authDerivedPw(newPhone, oldPw))
+                .then(function(cred){
+                  cred.user.updatePassword(authDerivedPw(newPhone, pw))
+                    .then(function(){ done(cred.user.uid); })
+                    .catch(function(){ done(cred.user.uid); });
+                })
+                .catch(function(){ done(null); });
+            });
         } else done(null);
       });
   }catch(e){ cb(null); }
@@ -12172,7 +12183,7 @@ document.addEventListener("submit", function(e){
     verifyAdminPassword(meC, curPwC, function(pwOk){
       if(!pwOk){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
       hashPw(newPhC, newPwC).then(function(h2){
-        prepareNewAdminAuth(newPhC, newPwC, function(newUid){
+        prepareNewAdminAuth(newPhC, newPwC, curPwC, function(newUid){
           var oldPhC=meC.phone, oldHashC=meC.pwHash;
           if(newUid){ D.adminUids=D.adminUids||{}; D.adminUids[newUid]=true; meC.authUid=newUid; }
           meC.phone=newPhC; meC.pwHash=h2; sessionPhone=newPhC;
@@ -12182,7 +12193,7 @@ document.addEventListener("submit", function(e){
             if(!ok){ meC.phone=oldPhC; meC.pwHash=oldHashC; sessionPhone=oldPhC;
               try{ localStorage.setItem(SESSION_KEY,oldPhC); }catch(err){}
               render(); toast("সংরক্ষণ হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
-            render(); toast("নম্বর ও পাসওয়ার্ড বদলানো হয়েছে — এখন থেকে "+newPhC+" আর নতুন পাসওয়ার্ড দিয়ে লগইন করুন");
+            render(); toast(newUid ? "নম্বর ও পাসওয়ার্ড বদলানো হয়েছে — এখন থেকে "+newPhC+" আর নতুন পাসওয়ার্ড দিয়ে লগইন করুন" : "সংরক্ষণ হয়েছে, কিন্তু লগইন পরিচয় যোগ হয়নি — লগআউট না করে আবার একই ফর্মে চেষ্টা করুন");
             linkAdminAuth(meC, newPwC);
           });
         });
@@ -12194,7 +12205,7 @@ document.addEventListener("submit", function(e){
     verifyAdminPassword(me, v("current"), function(pwOk){
       if(!pwOk){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
       hashPw(me.phone, v("password")).then(function(h2){
-        prepareNewAdminAuth(me.phone, v("password"), function(newUid){
+        prepareNewAdminAuth(me.phone, v("password"), v("current"), function(newUid){
           me.pwHash=h2;
           if(newUid){ D.adminUids=D.adminUids||{}; D.adminUids[newUid]=true; me.authUid=newUid; }
           try{ var _a=getFbAuth(); if(_a && _a.currentUser && _a.currentUser.email===authEmailFor(me.phone)) _a.currentUser.updatePassword(authDerivedPw(me.phone, v("password"))).catch(function(){}); }catch(e){} if(v("secret")) me.secret=v("secret").toLowerCase();
@@ -12211,7 +12222,7 @@ document.addEventListener("submit", function(e){
     verifyAdminPassword(mePh, curPw, function(pwOk){
       if(!pwOk){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
       hashPw(newPh, curPw).then(function(h2){
-       prepareNewAdminAuth(newPh, curPw, function(newUid){
+       prepareNewAdminAuth(newPh, curPw, curPw, function(newUid){
         var oldPh=mePh.phone, oldHash=mePh.pwHash;
         if(newUid){ D.adminUids=D.adminUids||{}; D.adminUids[newUid]=true; mePh.authUid=newUid; }
         mePh.phone=newPh; mePh.pwHash=h2; sessionPhone=newPh;
