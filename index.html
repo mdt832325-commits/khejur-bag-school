@@ -12149,10 +12149,12 @@ document.addEventListener("submit", function(e){
     verifyAdminPassword(me, v("current"), function(pwOk){
       if(!pwOk){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
       hashPw(me.phone, v("password")).then(function(h2){
-        me.pwHash=h2;
-        // Keep the Firebase Auth password in step when this admin is Auth-signed-in.
-        try{ var _a=getFbAuth(); if(_a && _a.currentUser && _a.currentUser.email===authEmailFor(me.phone)) _a.currentUser.updatePassword(authDerivedPw(me.phone, v("password"))).catch(function(){}); }catch(e){} if(v("secret")) me.secret=v("secret").toLowerCase();
-        render(); toastAfter(save(), "পাসওয়ার্ড বদলানো হয়েছে");
+        prepareNewAdminAuth(me.phone, v("password"), function(newUid){
+          me.pwHash=h2;
+          if(newUid){ D.adminUids=D.adminUids||{}; D.adminUids[newUid]=true; me.authUid=newUid; }
+          try{ var _a=getFbAuth(); if(_a && _a.currentUser && _a.currentUser.email===authEmailFor(me.phone)) _a.currentUser.updatePassword(authDerivedPw(me.phone, v("password"))).catch(function(){}); }catch(e){} if(v("secret")) me.secret=v("secret").toLowerCase();
+          render(); toastAfter(save(), "পাসওয়ার্ড বদলানো হয়েছে");
+        });
       });
     });
   }
@@ -12160,8 +12162,7 @@ document.addEventListener("submit", function(e){
     var mePh=currentAdmin(); if(!mePh) return;
     var newPh=normPhone(v("newphone")), curPw=v("current");
     if(!newPh || newPh.length<11){ toast("সঠিক নতুন ফোন নম্বর দিন"); return; }
-    if(newPh===mePh.phone){ toast("এটাই আপনার বর্তমান নম্বর"); return; }
-    if(D.admins.some(function(a){ return a.phone===newPh; })){ toast("এই নম্বরে আরেকজন অ্যাডমিন আছেন"); return; }
+    if(newPh!==mePh.phone && D.admins.some(function(a){ return a.phone===newPh; })){ toast("এই নম্বরে আরেকজন অ্যাডমিন আছেন"); return; }
     verifyAdminPassword(mePh, curPw, function(pwOk){
       if(!pwOk){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
       hashPw(newPh, curPw).then(function(h2){
