@@ -10014,7 +10014,13 @@ function adminAdminsHtml(){
     + '<label class="f"><span>বর্তমান পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="current" required / aria-label="বর্তমান পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+"</button></span></label>"
     + '<label class="f"><span>নতুন পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="password" required / aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+"</button></span></label>"
     + '<label class="f"><span>নতুন গোপন শব্দ (ঐচ্ছিক — খালি রাখলে আগেরটাই থাকবে)</span><input type="text" name="secret" / aria-label="গোপন শব্দ" /></label>'
-    + '<button type="submit" class="btn wide">পাসওয়ার্ড বদলান</button></form></section>';
+    + '<button type="submit" class="btn wide">পাসওয়ার্ড বদলান</button></form>'
+    + '<h3 style="margin:18px 0 6px">আমার ফোন নম্বর বদলান — '+esc(me.name)+'</h3>'
+    + '<p class="dim small">নতুন ফোন নম্বর আর বর্তমান পাসওয়ার্ড দিন। বদলানোর পর থেকে নতুন নম্বর দিয়েই অ্যাডমিন লগইন করতে হবে, পাসওয়ার্ড আগেরটাই থাকবে।</p>'
+    + '<form data-form="change-admin-phone">'
+    + '<label class="f"><span>নতুন ফোন নম্বর</span><input type="tel" name="newphone" required placeholder="01XXXXXXXXX" aria-label="নতুন ফোন নম্বর" /></label>'
+    + '<label class="f"><span>বর্তমান পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="current" required aria-label="বর্তমান পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+"</button></span></label>"
+    + '<button type="submit" class="btn wide">ফোন নম্বর বদলান</button></form></section>';
   return html;
 }
 
@@ -12072,6 +12078,28 @@ document.addEventListener("submit", function(e){
         // Keep the Firebase Auth password in step when this admin is Auth-signed-in.
         try{ var _a=getFbAuth(); if(_a && _a.currentUser && _a.currentUser.email===authEmailFor(me.phone)) _a.currentUser.updatePassword(authDerivedPw(me.phone, v("password"))).catch(function(){}); }catch(e){} if(v("secret")) me.secret=v("secret").toLowerCase();
         render(); toastAfter(save(), "পাসওয়ার্ড বদলানো হয়েছে");
+      });
+    });
+  }
+  else if(kind==="change-admin-phone"){
+    var mePh=currentAdmin(); if(!mePh) return;
+    var newPh=normPhone(v("newphone")), curPw=v("current");
+    if(!newPh || newPh.length<11){ toast("সঠিক নতুন ফোন নম্বর দিন"); return; }
+    if(newPh===mePh.phone){ toast("এটাই আপনার বর্তমান নম্বর"); return; }
+    if(D.admins.some(function(a){ return a.phone===newPh; })){ toast("এই নম্বরে আরেকজন অ্যাডমিন আছেন"); return; }
+    hashPw(mePh.phone, curPw).then(function(h){
+      if(h!==mePh.pwHash){ toast("বর্তমান পাসওয়ার্ড মিলছে না"); return; }
+      hashPw(newPh, curPw).then(function(h2){
+        var oldPh=mePh.phone, oldHash=mePh.pwHash;
+        mePh.phone=newPh; mePh.pwHash=h2; sessionPhone=newPh;
+        try{ localStorage.setItem(SESSION_KEY,newPh); }catch(err){}
+        save().then(function(ok){
+          if(!ok){ mePh.phone=oldPh; mePh.pwHash=oldHash; sessionPhone=oldPh;
+            try{ localStorage.setItem(SESSION_KEY,oldPh); }catch(err){}
+            render(); toast("নম্বর সংরক্ষণ হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
+          render(); toast("ফোন নম্বর বদলানো হয়েছে — এখন থেকে "+newPh+" দিয়ে লগইন করুন");
+          linkAdminAuth(mePh, curPw);
+        });
       });
     });
   }
