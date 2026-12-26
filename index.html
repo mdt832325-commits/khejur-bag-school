@@ -7274,15 +7274,7 @@ function guardianLoginHtml(){
   if(mode==="register"){
     html += studentRegisterHtml();
   } else if(mode==="signup"){
-    html += '<section class="card"><h2 class="sec-title">'+icon("users")+' শিক্ষার্থী সাইন আপ</h2>'
-      + '<p class="dim small">যে ফোন নম্বরটা অ্যাডমিন আপনার রেকর্ডে দিয়েছেন, সেই নম্বর দিয়েই সাইন আপ করুন — লগইন করলেই আপনার তথ্য নিজে থেকে যুক্ত হবে, আলাদা করে কিছু করতে হবে না। অ্যাডমিন এখনো নম্বরটি রেকর্ডে না দিলে তথ্য দেখা যাবে না — তখন অ্যাডমিনকে বলুন। নতুন শিক্ষার্থী হলে নিচের রেজিস্ট্রেশন দিয়েই শুরু করুন — সেটাই সবচেয়ে সহজ।</p>'
-      + '<form data-form="guardian-signup">'
-      + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="phone" required / aria-label="ফোন নম্বর" /></label>' + '<label class="f"><span>ইমেইল (ঐচ্ছিক — পাসওয়ার্ড ভুলে গেলে রিসেট লিংক যাবে)</span><input type="email" name="email" / aria-label="ইমেইল" /></label>'
-      + '<label class="f"><span>পাসওয়ার্ড (অন্তত ৪ অক্ষর)</span><span class="pw-wrap"><input type="password" name="password" required / aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
-      + '<label class="f"><span>পাসওয়ার্ড আবার দিন</span><span class="pw-wrap"><input type="password" name="password2" required / aria-label="পাসওয়ার্ড আবার দিন" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
-      + '<button type="submit" class="btn wide">সাইন আপ করুন</button></form>'
-      + '<p style="text-align:center;margin:12px 0 0"><button type="button" class="mini-btn" data-act="guardian-mode" data-mode="login">অ্যাকাউন্ট আছেই — লগইন করুন</button></p>'
-      + '<p style="text-align:center;margin:12px 0 0"><button type="button" class="mini-btn" data-act="guardian-mode" data-mode="register">🎓 নতুন শিক্ষার্থী — নিজে রেজিস্ট্রেশন করো</button></p></section>';
+    html += studentRegisterHtml();
   } else {
     html += '<section class="card"><h2 class="sec-title">'+icon("lock")+' শিক্ষার্থী লগইন</h2>'
       + '<form data-form="guardian-login">'
@@ -7290,7 +7282,6 @@ function guardianLoginHtml(){
       + '<label class="f"><span>পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="password" required / aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
       + '<button type="submit" class="btn wide">লগইন করুন</button></form>'
       + '<div style="margin:14px 0 4px;padding:12px;border:2px solid var(--gold-strong);border-radius:12px;background:linear-gradient(135deg,#fef3c7,#fde68a);text-align:center"><p style="margin:0 0 8px;font-weight:700;color:#78350f">🆕 নতুন শিক্ষার্থী? নাম, শ্রেণী, রোল আর ফোন নম্বর দিলেই একসাথে অ্যাকাউন্ট আর তথ্য তৈরি হবে — আলাদা করে কিছু করতে হবে না।</p><button type="button" class="btn gold wide" data-act="guardian-mode" data-mode="register">🎓 নতুন শিক্ষার্থী — নিজে রেজিস্ট্রেশন করো</button></div>'
-      + '<p style="text-align:center;margin:12px 0 0"><button type="button" class="mini-btn" data-act="guardian-mode" data-mode="signup">নতুন অ্যাকাউন্ট খুলুন (সাইন আপ)</button></p>'
       + '<p style="text-align:center;margin:12px 0 0"><button type="button" class="mini-btn" data-act="guardian-forgot">পাসওয়ার্ড ভুলে গেছেন?</button></p>' + '<p class="dim small" style="text-align:center;margin:8px 0 0">ইমেইল দিয়ে সাইন আপ করে থাকলে ইমেইলে রিসেট লিংক যাবে। ইমেইল না দিয়ে থাকলে অ্যাডমিনকে বলুন পাসওয়ার্ড রিসেট করে দিতে।</p></section>';
   }
   return html;
