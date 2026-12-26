@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261226-1322" />
+<meta name="app-version" content="20261226-1400-lock" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -66,19 +66,19 @@ header.mast{background:linear-gradient(135deg,#1e3a8a 0%,#1d4ed8 55%,#0ea5e9 100
 .spin{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .menu-anchor{position:relative}
-.menu-panel{position:fixed;right:16px;top:16px;z-index:60;width:288px;max-width:86vw;max-height:calc(100vh - 140px);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:20px;box-shadow:var(--shadow);overflow-x:hidden;overflow-y:auto;text-align:left}
+.menu-panel{position:fixed;right:16px;top:16px;z-index:90;width:288px;max-width:86vw;max-height:calc(100dvh - 32px);padding-bottom:10px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:20px;box-shadow:var(--shadow);overflow-x:hidden;overflow-y:auto;text-align:left}
 .menu-panel .menu-head{padding:10px 16px;background:var(--surface-alt);border-bottom:1px solid var(--border);font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
 .menu-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:8px}
 .menu-grid button{display:flex;align-items:center;gap:8px;border:0;background:none;padding:10px 12px;border-radius:14px;font-weight:600;font-size:14px;color:var(--text)}
 .menu-grid button:active,.menu-grid button:hover{background:var(--surface-alt)}
 .menu-grid button .ic{color:var(--accent)}
-.menu-rows{border-top:1px solid var(--border);padding:8px}
+.menu-rows{border-top:1px solid var(--border);padding:8px 8px 18px}
 .menu-row{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;padding:10px 12px;border-radius:14px;text-align:left;color:var(--text)}
 .menu-row:active,.menu-row:hover{background:var(--surface-alt)}
 .menu-row .ic{color:var(--gold-strong)}
 .menu-row b{display:block;font-size:14px}
 .menu-row small{display:block;color:var(--dim);font-size:12px;line-height:1.35}
-.menu-scrim{position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.3);border:0;padding:0}
+.menu-scrim{position:fixed;inset:0;z-index:89;background:rgba(0,0,0,.3);border:0;padding:0}
 
 /* ---------- tab bar: modern horizontal pill tabs ---------- */
 nav.tabs{position:sticky;top:0;z-index:40;background:var(--bg);border-bottom:0;padding:6px 0}
@@ -1658,6 +1658,18 @@ function runSave(){
     waiters.forEach(function(w){ w(ok); });
     if(saveQueued){ saveQueued = false; clearTimeout(saveTimer); saveTimer = setTimeout(runSave, 350); }
   };
+  /* SECURITY LOCK (rules v3): only an admin device writes the whole
+     public/private nodes. Student/teacher devices persist locally;
+     their server writes go through the narrow single-child pushes
+     (opinions, complaints, attendance, routines, registration...),
+     which the rules allow per role. This also stops error toasts
+     from a denied whole-node write on student/teacher phones. */
+  if(!isAdmin()){
+    persistLocal();
+    var fbOff2=false; try{ fbOff2 = localStorage.getItem(FB_OFF_KEY)==="1"; }catch(e){}
+    finish(true);
+    return;
+  }
   fetchFreshForSave().then(function(fresh){
     if(fresh && fresh.error){ finish(false); return; }
     var merged = false;
@@ -1899,8 +1911,10 @@ registerFcmToken();
     persistLocalSoon(); renderFromSync();
   } else {
     // Empty database: seed the public node with local public data.
-    if(fromRest) restPut("public", publicData(D)).catch(function(){});
-    else if(fbPub) fbPub.set(publicData(D)).catch(function(){});
+    if(isAdmin()){
+      if(fromRest) restPut("public", publicData(D)).catch(function(){});
+      else if(fbPub) fbPub.set(publicData(D)).catch(function(){});
+    }
     renderFromSync();
   }
   renderStatus();
@@ -2255,6 +2269,74 @@ function pushOpinionToPublic(op){
   if(restMode && fbDbUrl){ return confirmWrite(restPut("public/opinions/" + op.id, op)); }
   return save();
 }
+
+/* Narrow public-child writes for non-admin roles (rules v3):
+   teachers write only their collections / attendance keys, a
+   registering student appends only their own student record, and
+   a student updates only their own profile photo. */
+function pushPublicChild(path, value){
+  if(fbPub && !restMode){ try{ return confirmWrite(fbPub.child(path).set(value)); }catch(e){} }
+  if(restMode && fbDbUrl){ return confirmWrite(restPut("public/" + path, value)); }
+  var base=""; try{ base=fcmDbBase(); }catch(e){}
+  if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/public/" + path + ".json" + authQuery(), { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(value) })); }
+  return Promise.resolve(isLocalOnlyMode() && persistLocal());
+}
+function pushTeacherCollection(name){
+  if(isAdmin()) return save();
+  persistLocal();
+  return pushPublicChild(name, publicData(D)[name]);
+}
+function pushAttendanceKey(key){
+  if(isAdmin()) return save();
+  persistLocal();
+  return Promise.all([
+    pushPublicChild("attendance/" + key, (D.attendance||{})[key] || {}),
+    pushPublicChild("attendanceBy/" + key, (D.attendanceBy||{})[key] || {})
+  ]).then(function(rs){ return rs.every(Boolean); });
+}
+function pushOwnStudentPhoto(st){
+  if(isAdmin()) return save();
+  persistLocal();
+  var idx=(D.students||[]).indexOf(st);
+  if(idx<0) return Promise.resolve(false);
+  return pushPublicChild("students/" + idx + "/photo", st.photo || "");
+}
+function pushRegisteredStudent(sd){
+  /* Append-only: rules allow creating public/students/<idx> only
+     where nothing exists yet, so a registering student can never
+     overwrite another student. Retry at the next free index if a
+     simultaneous registration took the slot. */
+  persistLocal();
+  var pubRec=publicData({students:[sd]}).students[0];
+  var startIdx=Math.max(0,(D.students||[]).length-1);
+  var attempt=function(idx, tries){
+    return pushPublicChild("students/" + idx, pubRec).then(function(ok){
+      if(ok) return true;
+      if(tries>0) return attempt(idx+1, tries-1);
+      return false;
+    });
+  };
+  return attempt(startIdx, 5);
+}
+function registerTeacherUid(){
+  /* After teacher Firebase Auth sign-in, register this UID as a
+     teacher (rules verify the phone against teacherProfiles). */
+  if(!fbAuthUser || !fbAuthUser.uid || !teacherPhone) return;
+  var payload={ phone: teacherPhone, at:new Date().toISOString() };
+  if(fbRoot && !restMode){ try{ fbRoot.child("teacherUids").child(fbAuthUser.uid).set(payload).catch(function(){}); }catch(e){} }
+  else if(restMode && fbDbUrl){ restPut("teacherUids/" + fbAuthUser.uid, payload).catch(function(){}); }
+}
+function teacherAuthSignIn(phone, pw){
+  /* Teachers get a real Firebase Auth session (same derived-password
+     scheme as students/admins) so rules v3 can recognise them.
+     Fire-and-forget: hash login already succeeded; if Auth fails,
+     teacher server writes will report honestly via their toasts. */
+  try{
+    authEnsureUser(phone, pw, function(res){
+      if(res && res.ok){ registerTeacherUid(); fetchTeacherPrivateData(function(){ render(); }); }
+    });
+  }catch(e){}
+}
 /* Teacher reply as a single child, so an Auth-signed-in teacher can
    reply once the rules are live (the legacy whole-message set needs
    admin rights under the rules). */
@@ -2560,12 +2642,12 @@ function fetchTeacherPrivateData(done){
   var base = fcmDbBase();
   if(!base){ if(done) done(); return; }
   var fin = function(){ if(done) done(); };
-  fetch(base + "/schoolApp/v1/private/teacherMessages.json", { cache:"no-store" }).then(function(r){ return r.ok ? r.json() : null; }).then(function(val){
+  fetch(base + "/schoolApp/v1/private/teacherMessages.json" + authQuery(), { cache:"no-store" }).then(function(r){ return r.ok ? r.json() : null; }).then(function(val){
     if(val!==undefined && val!==null) D.teacherMessages = teacherMessagesToArray(val);
-    return fetch(base + "/schoolApp/v1/private/teacherAttendance.json", { cache:"no-store" });
+    return fetch(base + "/schoolApp/v1/private/teacherAttendance.json" + authQuery(), { cache:"no-store" });
   }).then(function(r){ return r.ok ? r.json() : null; }).then(function(val){
     if(val) D.teacherAttendance = val;
-    return fetch(base + "/schoolApp/v1/private/teacherLeaves.json", { cache:"no-store" });
+    return fetch(base + "/schoolApp/v1/private/teacherLeaves.json" + authQuery(), { cache:"no-store" });
   }).then(function(r){ return r.ok ? r.json() : null; }).then(function(val){
     if(val) D.teacherLeaves = teacherLeavesToArray(val); fin();
   }).catch(function(){ fin(); });
@@ -10986,7 +11068,7 @@ document.addEventListener("click", function(e){
     if(!D.attendanceBy) D.attendanceBy={};
     var markerName = isAdmin() ? ((currentAdmin() && currentAdmin().name) || "অ্যাডমিন") : (ui.teacherName || "শিক্ষক");
     D.attendanceBy[key]={by: markerName};
-    toastAfter(save(), cls+" শ্রেণীর হাজিরা পাবলিশ হয়েছে ("+fmtDateBn(ui.attDate)+") — মোট উপস্থিতি "+bnNum(presentCount)+" জন, সব শিক্ষার্থী এখন দেখতে পাবেন");
+    toastAfter(pushAttendanceKey(key), cls+" শ্রেণীর হাজিরা পাবলিশ হয়েছে ("+fmtDateBn(ui.attDate)+") — মোট উপস্থিতি "+bnNum(presentCount)+" জন, সব শিক্ষার্থী এখন দেখতে পাবেন");
   }
   else if(act==="att-history-day"){
     /* Jump from a history row to that day's detail view. */
@@ -11065,7 +11147,9 @@ document.addEventListener("click", function(e){
       if(!isPrimaryAdmin()){ toast("শুধু প্রধান অ্যাডমিন সহ-অ্যাডমিন সরাতে পারেন"); render(); return; }
       D.admins=D.admins.filter(function(a){ return a.phone!==cd.id || a.isPrimary; });
     }
-    render(); toastAfter(save(), "মুছে ফেলা হয়েছে");
+    render();
+    var delColl = { routine:"routines", homework:"homework", exam:"exams", quiz:"quizzes", quizq:"quizzes" }[cd.kind];
+    toastAfter((!isAdmin() && delColl) ? pushTeacherCollection(delColl) : save(), "মুছে ফেলা হয়েছে");
   }
   else if(act==="admin-toggle"){
     if(!isPrimaryAdmin()){ toast("শুধু প্রধান অ্যাডমিন এটা করতে পারেন"); return; }
@@ -11504,7 +11588,7 @@ function applyPickedPhotoUrl(kind, url){
   if(kind==="myphoto"){
     var _st=D.students.filter(function(x){ return x.id===ui.myChildId; })[0];
     if(!_st || !isMyChild(_st)){ toast("আগে নিজের প্রোফাইল খুলুন"); return; }
-    _st.photo=url; render(); toastAfter(save(), "আপনার প্রোফাইল ছবি সংরক্ষণ হয়েছে"); return;
+    _st.photo=url; render(); toastAfter(pushOwnStudentPhoto(_st), "আপনার প্রোফাইল ছবি সংরক্ষণ হয়েছে"); return;
   }
   if(kind==="student") ui.pendingStudentPhoto=url;
   else if(kind==="teacher") ui.pendingTeacherPhoto=url;
@@ -11948,7 +12032,7 @@ document.addEventListener("submit", function(e){
             try{ scheduleCallGuardianPoll(); }catch(e){}
             try{ syncNativeDeviceFlags(); }catch(e){}
             render();
-            save().then(function(ok){ if(ok) toast("রেজিস্ট্রেশন হয়েছে — স্বাগতম, "+rName); });
+            pushRegisteredStudent(sd).then(function(ok){ toast(ok ? "রেজিস্ট্রেশন হয়েছে — স্বাগতম, "+rName : "রেজিস্ট্রেশন এই ফোনে হয়েছে, কিন্তু সার্ভারে পাঠানো যায়নি — ইন্টারনেট দেখে অ্যাডমিনকে জানান"); });
           });
         };
         if(!authAvailable){
@@ -12479,6 +12563,7 @@ document.addEventListener("submit", function(e){
         loadTeacherProfile(tph, function(prof){
           var t = prof ? { id:prof.teacherId, name:prof.name, phone:tph, classTaken:prof.classTaken, classes:prof.classes, subjects:prof.subjects } : ((D.teachers||[]).filter(function(x){ return x.id===acc.teacherId; })[0] || { id:acc.teacherId||"", name:"শিক্ষক", phone:tph });
           setTeacherSession(t, tph);
+          teacherAuthSignIn(tph, tpw);
           ui.entryMode=null; ui.tab="routine";
           fetchTeacherPrivateData(function(){ render(); });
           render(); toast("শিক্ষক লগইন হয়েছে — স্বাগতম, "+t.name);
@@ -12501,6 +12586,7 @@ document.addEventListener("submit", function(e){
           saveTeacherAccount(na2, function(saveOk2){
             if(!saveOk2){ toast("অ্যাকাউন্ট সংরক্ষণ হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
             setTeacherSession({ id:prof2.teacherId, name:prof2.name, phone:sph2, classTaken:prof2.classTaken, classes:prof2.classes, subjects:prof2.subjects }, sph2);
+            teacherAuthSignIn(sph2, spw3);
             ui.entryMode=null; ui.tab="routine"; ui.teacherMode="login";
             fetchTeacherPrivateData(function(){ render(); });
             render(); toast("শিক্ষক অ্যাকাউন্ট তৈরি হয়েছে — স্বাগতম, "+prof2.name);
@@ -12530,7 +12616,7 @@ document.addEventListener("submit", function(e){
     if(!teacherClassAllowed(v("className"))){ toast("এই শ্রেণী আপনার তালিকায় নেই — শুধু নিজের ক্লাসের রুটিন দিতে পারবেন"); return; }
     if(!Array.isArray(D.routines)) D.routines=[];
     D.routines.push({ id:uid(), className:v("className"), day:v("day"), time:v("time"), subject:v("subject"), teacher:v("teacher"), createdAt:new Date().toISOString() });
-    render(); toastAfter(save(), "ক্লাস রুটিন যোগ হয়েছে — সবাই দেখতে পাবেন");
+    render(); toastAfter(pushTeacherCollection("routines"), "ক্লাস রুটিন যোগ হয়েছে — সবাই দেখতে পাবেন");
   }
   else if(kind==="homework"){
     if(!isAdmin() && !isTeacher()){ toast("শুধু অ্যাডমিন বা শিক্ষক হোমওয়ার্ক দিতে পারেন"); return; }
@@ -12538,7 +12624,7 @@ document.addEventListener("submit", function(e){
     if(!Array.isArray(D.homework)) D.homework=[];
     D.homework.unshift({ id:uid(), className:v("className"), subject:v("subject"), text:v("text"), dueDate:v("dueDate"), photos:(ui.pendingHomeworkPhotos||[]).slice(0,HOMEWORK_PHOTOS_MAX), teacher: isAdmin() ? (currentAdmin()?currentAdmin().name:"অ্যাডমিন") : (ui.teacherName||"শিক্ষক"), createdAt:new Date().toISOString() });
     ui.pendingHomeworkPhotos=[]; ui.homeworkDraft=null;
-    render(); toastAfter(save(), "হোমওয়ার্ক দেওয়া হয়েছে — ওই ক্লাসের শিক্ষার্থীরা দেখতে পাবেন");
+    render(); toastAfter(pushTeacherCollection("homework"), "হোমওয়ার্ক দেওয়া হয়েছে — ওই ক্লাসের শিক্ষার্থীরা দেখতে পাবেন");
   }
   else if(kind==="exam"){
     if(!isAdmin() && !isTeacher()){ toast("শুধু অ্যাডমিন বা শিক্ষক পরীক্ষার রুটিন দিতে পারেন"); return; }
@@ -12546,7 +12632,7 @@ document.addEventListener("submit", function(e){
     if(!Array.isArray(D.exams)) D.exams=[];
     D.exams.unshift({ id:uid(), examName:v("examName"), className:v("className"), date:v("date"), time:v("time"), subject:v("subject"), syllabus:v("syllabus"), pdf:ui.pendingExamPdf||null, createdAt:new Date().toISOString() });
     ui.pendingExamPdf=null;
-    render(); toastAfter(save(), "পরীক্ষার রুটিন ও সিলেবাস প্রকাশ হয়েছে");
+    render(); toastAfter(pushTeacherCollection("exams"), "পরীক্ষার রুটিন ও সিলেবাস প্রকাশ হয়েছে");
   }
   else if(kind==="quiz-create"){
     if(!isAdmin() && !isTeacher()){ toast("শুধু অ্যাডমিন বা শিক্ষক কুইজ বানাতে পারেন"); return; }
@@ -12554,7 +12640,7 @@ document.addEventListener("submit", function(e){
     if(!qt){ toast("কুইজের নাম দিন"); return; }
     if(!Array.isArray(D.quizzes)) D.quizzes=[];
     D.quizzes.unshift({ id:uid(), title:qt, className:qc, questions:[], createdAt:new Date().toISOString(), createdBy: isAdmin() ? (currentAdmin()?currentAdmin().name:"অ্যাডমিন") : (ui.teacherName||"শিক্ষক") });
-    render(); toastAfter(save(), "কুইজ তৈরি হয়েছে — এখন প্রশ্ন যোগ করুন");
+    render(); toastAfter(pushTeacherCollection("quizzes"), "কুইজ তৈরি হয়েছে — এখন প্রশ্ন যোগ করুন");
   }
   else if(kind==="quiz-question"){
     if(!isAdmin() && !isTeacher()){ toast("শুধু অ্যাডমিন বা শিক্ষক প্রশ্ন যোগ করতে পারেন"); return; }
@@ -12566,7 +12652,7 @@ document.addEventListener("submit", function(e){
     if(!qz2){ toast("কুইজটি পাওয়া যায়নি"); return; }
     if(!Array.isArray(qz2.questions)) qz2.questions=[];
     qz2.questions.push({ q:qq, options:opts, correct:qc2 });
-    render(); toastAfter(save(), "প্রশ্ন যোগ হয়েছে");
+    render(); toastAfter(pushTeacherCollection("quizzes"), "প্রশ্ন যোগ হয়েছে");
   }
   else if(kind==="quiz-register"){
     var clsSel=v("className")||"", clsOther=(v("classOther")||"").trim();
