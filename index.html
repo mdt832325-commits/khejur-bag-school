@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261226-1435-acctcard" />
+<meta name="app-version" content="20261226-1445-delconfirm" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -207,6 +207,10 @@ html.dark .msg.ok{background:#0c2a44}
 .share-card p{margin:0 0 12px;font-size:14px;color:rgba(255,255,255,.88)}
 .share-card .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .share-card .btn.ghost{background:rgba(255,255,255,.16);color:#fff;border:0}
+.confirm-scrim{position:fixed;inset:0;z-index:94;background:rgba(15,32,64,.55);display:flex;align-items:center;justify-content:center;padding:18px}
+.confirm-box{background:var(--surface);color:var(--text);width:100%;max-width:420px;border:1px solid var(--danger);border-radius:20px;padding:20px;box-shadow:var(--shadow);text-align:center}
+.confirm-box p{margin:0 0 16px;font-size:16px}
+.confirm-box .row-btns{justify-content:center}
 .sheet-scrim{position:fixed;inset:0;z-index:70;background:rgba(15,32,64,.5);display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--surface);color:var(--text);width:100%;max-width:560px;max-height:88vh;overflow:auto;border-radius:24px 24px 0 0;padding:18px 18px 28px}
 @media (min-width:640px){.sheet-scrim{align-items:center}.sheet{border-radius:24px}}
@@ -7473,9 +7477,13 @@ function complaintsHtml(){
 
 function confirmDeleteHtml(){
   if(!ui.confirmDelete) return "";
-  return '<section class="card" style="border-color:var(--danger)"><p style="margin-top:0"><b>'+esc(ui.confirmDelete.label)+"</b></p>"
+  /* Fixed modal: the confirm used to render as a card at the very
+     BOTTOM of the admin page (after the whole student list), so
+     tapping মুছুন looked like nothing happened. As a centred popup
+     it is visible immediately, wherever the button was. */
+  return '<div class="confirm-scrim" data-act="confirm-delete-scrim"><div class="confirm-box" role="dialog" aria-modal="true" aria-label="মুছে ফেলার নিশ্চিতকরণ"><p><b>'+esc(ui.confirmDelete.label)+"</b></p>"
     + '<div class="row-btns"><button type="button" class="btn danger small" data-act="confirm-delete-yes">হ্যাঁ, মুছে ফেলুন</button>'
-    + '<button type="button" class="btn ghost small" data-act="confirm-delete-no">না, থাক</button></div></section>';
+    + '<button type="button" class="btn ghost small" data-act="confirm-delete-no">না, থাক</button></div></div></div>';
 }
 
 /* ---- student self-registration ----
@@ -9495,7 +9503,7 @@ function adminStudentsHtml(){
       + (studentGuardianPhones(x).length?'<small>শিক্ষার্থীর ফোন: '+studentGuardianPhones(x).map(function(p){ return esc(p); }).join(", ")+"</small>":"")
       + guardianContactRowHtml({student: x, inThread: false})+"</div>"
       + '<button type="button" class="mini-btn" data-act="student-edit" data-id="'+esc(x.id)+'\">সম্পাদনা</button>'
-      + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="student" data-id="'+esc(x.id)+'\" data-label="এই শিক্ষার্থীকে মুছে ফেলবেন?">মুছুন</button></div>';
+      + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="student" data-id="'+esc(x.id)+'\" data-label="'+esc(x.name)+' ('+esc(x.className)+' • রোল '+esc(bnNum(Number(x.roll)||x.roll))+') — এই শিক্ষার্থীকে মুছে ফেলবেন?">মুছুন</button></div>';
   }).join("");
   return html;
 }
@@ -11114,9 +11122,12 @@ document.addEventListener("click", function(e){
     render();
   }
   else if(act==="confirm-delete-no"){ ui.confirmDelete=null; render(); }
+  else if(act==="confirm-delete-scrim"){ if(e.target===el){ ui.confirmDelete=null; render(); } }
   else if(act==="confirm-delete-yes"){
     var cd=ui.confirmDelete; ui.confirmDelete=null;
-    if(cd.kind==="notice") D.notices=D.notices.filter(function(n){ return n.id!==cd.id; });
+    if(!cd){ render(); return; }
+    cd.id = String(cd.id==null?"":cd.id);
+    if(cd.kind==="notice") D.notices=D.notices.filter(function(n){ return String(n.id)!==cd.id; });
     else if(cd.kind==="teachermsg") D.teacherMessages=(D.teacherMessages||[]).filter(function(m){ return m.id!==cd.id; });
     else if(cd.kind==="routine") D.routines=(D.routines||[]).filter(function(x){ return x.id!==cd.id; });
     else if(cd.kind==="homework") D.homework=(D.homework||[]).filter(function(x){ return x.id!==cd.id; });
@@ -11131,11 +11142,11 @@ document.addEventListener("click", function(e){
       if(restMode && fbDbUrl){ restDelete("guardians/"+normPhone(cd.id)).catch(function(){}); restDelete("guardianChildren/"+normPhone(cd.id)).catch(function(){}); restDelete("private/guardianMessages/"+normPhone(cd.id)).catch(function(){}); }
       else if(fbRoot){ fbRoot.child("guardians").child(normPhone(cd.id)).remove().catch(function(){}); fbRoot.child("guardianChildren").child(normPhone(cd.id)).remove().catch(function(){}); if(fbPriv){ try{ fbPriv.child("guardianMessages").child(normPhone(cd.id)).remove().catch(function(){}); }catch(e){} } }
     }
-    else if(cd.kind==="student"){ var delS=D.students.filter(function(x){ return x.id===cd.id; })[0]; var delSPhones=delS?studentGuardianPhones(delS):[]; D.students=D.students.filter(function(x){ return x.id!==cd.id; }); delSPhones.forEach(function(dp){ syncGuardianChildrenForPhone(dp); }); }
+    else if(cd.kind==="student"){ var delS=D.students.filter(function(x){ return String(x.id)===cd.id; })[0]; var delSPhones=delS?studentGuardianPhones(delS):[]; D.students=D.students.filter(function(x){ return String(x.id)!==cd.id; }); delSPhones.forEach(function(dp){ syncGuardianChildrenForPhone(dp); }); }
     else if(cd.kind==="teacher"){
-      var delT = D.teachers.filter(function(x){ return x.id===cd.id; })[0];
+      var delT = D.teachers.filter(function(x){ return String(x.id)===cd.id; })[0];
       var delPh = delT ? normPhone(delT.phone||"") : "";
-      D.teachers=D.teachers.filter(function(x){ return x.id!==cd.id; });
+      D.teachers=D.teachers.filter(function(x){ return String(x.id)!==cd.id; });
       if(delPh){
         if(restMode && fbDbUrl){ restDelete("teacherProfiles/"+delPh).catch(function(){}); restDelete("teacherAccounts/"+delPh).catch(function(){}); }
         else if(fbRoot){ fbRoot.child("teacherProfiles").child(delPh).remove().catch(function(){}); fbRoot.child("teacherAccounts").child(delPh).remove().catch(function(){}); }
