@@ -10090,7 +10090,7 @@ function adminAdminsHtml(){
   }).join("");
   if(D.admins.length < 2 && me.isPrimary){
     html += '<h3 style="margin:16px 0 6px">নতুন সহ-অ্যাডমিন যোগ করুন</h3>'
-      + '<p class="dim small">সহ-অ্যাডমিন নিজে নিজে যোগ হতে পারবেন না — শুধু আপনি প্রধান অ্যাডমিন হিসেবে যোগ করতে পারবেন। তিনি দৈনন্দিন কাজ (নোটিশ, হাজিরা, রেজাল্ট, ফি) করতে পারবেন, কিন্তু অ্যাডমিন যোগ/সরানো বা স্কুলের সেটিংস বদলাতে পারবেন না, আর আপনাকে সরাতেও পারবেন না। আপনি চাইলে তাকে যেকোনো সময় সরিয়ে দিতে পারবেন।</p>'
+      + '<p class="dim small">সহ-অ্যাডমিন নিজে নিজে যোগ হতে পারবেন না — শুধু আপনি প্রধান অ্যাডমিন হিসেবে যোগ করতে পারবেন। তিনি আপনার মতোই সব কাজ করতে পারবেন, কিন্তু নতুন অ্যাডমিন যোগ করতে পারবেন না, আর আপনাকে সরানো বা নিষ্ক্রিয়ও করতে পারবেন না — প্রধান আপনি। আপনি চাইলে তাকে যেকোনো সময় সরিয়ে দিতে পারবেন।</p>'
       + '<form data-form="add-admin">'
       + '<label class="f"><span>নাম</span><input type="text" name="name" required / aria-label="নাম" /></label>'
       + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="phone" required / aria-label="ফোন নম্বর" /></label>'
@@ -10110,7 +10110,6 @@ function adminAdminsHtml(){
 }
 
 function adminSettingsHtml(){
-  if(!isPrimaryAdmin()) return '<section class="card"><h2 class="sec-title">'+icon("lock")+' সেটিংস</h2><p class="dim">স্কুলের সেটিংস শুধু প্রধান অ্যাডমিন বদলাতে পারেন।</p></section>';
   var s = D.settings;
   var cfg = getFbConfig();
   var html = '<section class="card"><h2 class="sec-title">'+icon("landmark")+' স্কুলের তথ্য</h2>'
@@ -12229,7 +12228,6 @@ document.addEventListener("submit", function(e){
     });
   }
   else if(kind==="settings"){
-    if(!isPrimaryAdmin()){ toast("শুধু প্রধান অ্যাডমিন সেটিংস বদলাতে পারেন"); return; }
     if(photoDecoding["logo"]){ toast("ছবি তৈরি হচ্ছে — একটু অপেক্ষা করুন"); return; }
     D.settings.nameBn=v("nameBn")||SCHOOL_NAME; D.settings.nameEn=v("nameEn"); D.settings.tagline=v("tagline"); D.settings.address=v("address");
     if(ui.pendingLogo){ D.settings.logoUrl=ui.pendingLogo; ui.pendingLogo=""; }
