@@ -8,6 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
+<meta name="app-version" content="20261226-1237" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1877,7 +1878,24 @@ function applyPublicSnapshot(val, fromRest){
       if(sp){ s.fatherName=sp.fatherName||""; s.motherName=sp.motherName||""; s.idNumber=sp.idNumber||""; } });
     D.teachers.forEach(function(t){ delete t.phone; if(keepPhones["t_"+t.id]) t.phone = keepPhones["t_"+t.id]; });
     maybeNotifyNewUrgent(D.notices);
-    registerFcmToken();
+    
+/* Auto-update: if a newer app version is live, clear caches and reload
+   once — students/guardians never need to understand cache. */
+try{
+  var _myVer=(document.querySelector('meta[name="app-version"]')||{}).content||"";
+  if(_myVer && !sessionStorage.getItem("app-ver-checked")){
+    sessionStorage.setItem("app-ver-checked","1");
+    fetch("index.html?vercheck="+Date.now(),{cache:"no-store"}).then(function(r){return r.text();}).then(function(t){
+      var m=t.match(/name="app-version" content="([^"]+)"/);
+      if(m && m[1]!==_myVer){
+        var done=function(){ location.reload(); };
+        if(window.caches){ caches.keys().then(function(ks){ return Promise.all(ks.map(function(k){return caches.delete(k);})); }).then(done,done); }
+        else done();
+      }
+    }).catch(function(){});
+  }
+}catch(e){}
+registerFcmToken();
     persistLocalSoon(); renderFromSync();
   } else {
     // Empty database: seed the public node with local public data.
