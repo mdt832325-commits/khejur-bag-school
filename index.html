@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2130-simpleprofile" />
+<meta name="app-version" content="20261227-2140-profileprefill" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -485,6 +485,7 @@ var SESSION_KEY = "school-one-live-session";
 var AUTH_ACTIVE_KEY = "school-fb-auth-active";
 var GUARDIAN_SESSION_KEY = "school-guardian-session";
 var GUARDIAN_CHILDREN_KEY = "school-guardian-children";
+var MY_PROFILE_KEY = "school-my-profile";
 /* Built-in default Firebase config (project: school-app) — the app
    connects in live mode on first open on every device, with no manual
    config entry needed. An admin can still override it from Settings,
@@ -1221,12 +1222,12 @@ function clearLocalSessionData(){
   if(isLocalOnlyMode()){
     /* Single-device local mode: the dataset exists only on this
        phone — logout clears sessions, never the data itself. */
-    try{ [SESSION_KEY, GUARDIAN_SESSION_KEY, GUARDIAN_CHILDREN_KEY, "school-teacher-session"].forEach(function(k){ localStorage.removeItem(k); }); }catch(e){}
+    try{ [SESSION_KEY, GUARDIAN_SESSION_KEY, GUARDIAN_CHILDREN_KEY, MY_PROFILE_KEY, "school-teacher-session"].forEach(function(k){ localStorage.removeItem(k); }); }catch(e){}
     ui.myChildIds=null; ui.myChildId=null; ui.childData=null; ui.childDataId=null; ui.meetingView=null;
     return;
   }
   try{
-    [LS_KEY, SESSION_KEY, GUARDIAN_SESSION_KEY, GUARDIAN_CHILDREN_KEY,
+    [LS_KEY, SESSION_KEY, GUARDIAN_SESSION_KEY, GUARDIAN_CHILDREN_KEY, MY_PROFILE_KEY,
      "school-teacher-session", "school-quiz-player", AUTH_ACTIVE_KEY,
      NOTIFY_SEEN_KEY, FCM_TOKEN_KEY].forEach(function(k){ localStorage.removeItem(k); });
     var drop=[];
@@ -2609,7 +2610,7 @@ function saveGuardianAccount(acc, cb){
   if(restMode && fbDbUrl){ confirmWrite(restPut("guardians/"+acc.phone, acc)).then(function(ok){ if(cb) cb(ok); }); return; }
   if(fbRoot){ confirmWrite(fbRoot.child("guardians").child(acc.phone).set(acc)).then(function(ok){ if(cb) cb(ok); }); return; }
   var ex=guardianByPhone(acc.phone);
-  if(ex){ ex.pwHash=acc.pwHash; if(acc.authUid) ex.authUid=acc.authUid; if(acc.email!==undefined) ex.email=acc.email; }
+  if(ex){ ex.pwHash=acc.pwHash; if(acc.authUid) ex.authUid=acc.authUid; if(acc.email!==undefined) ex.email=acc.email; ["profileName","profileClass","profileRoll","profileSection","profilePhoto"].forEach(function(k){ if(acc[k]!==undefined) ex[k]=acc[k]; }); }
   else D.guardians.push(acc);
   if(cb) cb(persistLocal());
 }
@@ -6512,6 +6513,97 @@ function studentDisplayId(st){
   var suf = String(st.id||"").replace(/[^a-z0-9]/gi,"").slice(-4).toUpperCase() || "0000";
   return "KDS2-"+cls+roll+"-"+suf;
 }
+
+/* ---- own profile prefill (27 Dec) ----
+   Registration already collected name/class/roll, yet the profile
+   showed EMPTY boxes: those values were never stored on the account,
+   and when the student record/link was missing the profile fell back
+   to a blank self-link form. Now registration + profile edits persist
+   name/class/roll/section/email/photo on the student's OWN guardian
+   account node (guardians/<phone>, owner-writable under rules v3 —
+   no rule change) and in a local cache, so the profile is always
+   prefilled and editable. */
+function myProfileLocal(){
+  try{
+    var o = JSON.parse(localStorage.getItem(MY_PROFILE_KEY)||"null");
+    if(o && guardianPhone && normPhone(o.phone)===normPhone(guardianPhone)) return o;
+  }catch(e){}
+  return {};
+}
+function saveMyProfileLocal(fields){
+  var cur = myProfileLocal();
+  var out = { phone: guardianPhone||cur.phone||"" };
+  ["name","className","roll","section","email","photo"].forEach(function(k){
+    out[k] = (fields && fields[k]!==undefined) ? fields[k] : (cur[k]||"");
+  });
+  try{ localStorage.setItem(MY_PROFILE_KEY, JSON.stringify(out)); }catch(e){}
+  return out;
+}
+function myProfileData(){
+  var loc = myProfileLocal();
+  var acc = guardianPhone ? guardianByPhone(guardianPhone) : null;
+  var kid = ownStudentRecords()[0] || null;
+  function pick(a,b,c){ return a||b||c||""; }
+  return {
+    name: pick(loc.name, acc&&acc.profileName, kid&&kid.name),
+    className: pick(loc.className, acc&&acc.profileClass, kid&&kid.className),
+    roll: pick(loc.roll, acc&&acc.profileRoll, kid&&kid.roll),
+    section: pick(loc.section, acc&&acc.profileSection, kid&&kid.section),
+    email: pick(loc.email, acc&&acc.email, ""),
+    photo: pick(kid&&kid.photo, loc.photo, acc&&acc.profilePhoto)
+  };
+}
+function fetchMyProfileFromAccount(){
+  if(!guardianPhone || ui._profileFetchedPhone===guardianPhone) return;
+  ui._profileFetchedPhone = guardianPhone;
+  loadGuardianAccount(guardianPhone, function(acc){
+    if(!acc) return;
+    if(!guardianByPhone(guardianPhone)) D.guardians.push(acc);
+    var loc = myProfileLocal();
+    saveMyProfileLocal({
+      name: loc.name||acc.profileName||"", className: loc.className||acc.profileClass||"",
+      roll: loc.roll||acc.profileRoll||"", section: loc.section||acc.profileSection||"",
+      email: loc.email||acc.email||"", photo: loc.photo||acc.profilePhoto||""
+    });
+    if(ui.tab==="profile") render();
+  });
+}
+function persistMyProfile(fields, cb){
+  saveMyProfileLocal(fields);
+  if(!guardianPhone){ if(cb) cb(false); return; }
+  loadGuardianAccount(guardianPhone, function(acc, err){
+    if(err || !acc){ if(cb) cb(false); return; }
+    if(fields.name!==undefined) acc.profileName = fields.name;
+    if(fields.className!==undefined) acc.profileClass = fields.className;
+    if(fields.roll!==undefined) acc.profileRoll = fields.roll;
+    if(fields.section!==undefined) acc.profileSection = fields.section;
+    if(fields.email!==undefined) acc.email = fields.email;
+    if(fields.photo!==undefined) acc.profilePhoto = fields.photo;
+    saveGuardianAccount(acc, function(ok){
+      var ex = guardianByPhone(guardianPhone);
+      if(!ex) D.guardians.push(acc);
+      if(cb) cb(!!ok);
+    });
+  });
+}
+function myProfilePhotoHtml(prof){
+  return '<section class="card" style="margin-bottom:12px"><h2 class="sec-title" style="font-size:15px">'+icon("camera")+' আমার প্রোফাইল ছবি</h2>'
+    + (prof && safeImg(prof.photo) ? '<p style="margin:0 0 10px"><img src="'+safeImg(prof.photo)+'" alt="আমার ছবি" style="width:96px;height:96px;border-radius:50%;object-fit:cover" /></p>' : '')
+    + '<p class="dim small" style="margin-top:0">নিজের ছবি দিয়ে প্রোফাইল সাজান। ছবি বেছে নিলেই সংরক্ষণ হয়ে উপরের গোল জায়গাতেও দেখাবে।</p>'
+    + '<div class="row-btns"><button type="button" class="btn ghost small" data-act="photo-pick" data-kind="myphoto">🖼️ গ্যালারি থেকে ছবি দিন</button>'
+    + '<button type="button" class="btn ghost small" data-photo-camera="myphoto">📷 ক্যামেরায় ছবি তুলুন</button></div></section>';
+}
+function myProfileEditFormHtml(prof, classes, submitLabel){
+  return '<form data-form="student-self-link">'
+    + '<label class="f"><span>আপনার নাম</span><input type="text" name="name" required value="'+esc(prof.name||"")+'" placeholder="যেমন: মোঃ রাহিম উদ্দিন" /></label>'
+    + '<label class="f"><span>শ্রেণী</span><select name="className" required><option value="">শ্রেণী বাছুন</option>'
+    + classes.map(function(c){ return "<option"+(prof.className===c?" selected":"")+">"+esc(c)+"</option>"; }).join("")
+    + '</select></label>'
+    + '<label class="f"><span>রোল</span><input type="text" name="roll" inputmode="numeric" required value="'+esc(prof.roll||"")+'" placeholder="যেমন: ৫" /></label>'
+    + '<label class="f"><span>ইমেইল (ঐচ্ছিক)</span><input type="email" name="email" value="'+esc(prof.email||"")+'" placeholder="যেমন: name@gmail.com" /></label>'
+    + '<div class="row-btns" style="margin-top:10px"><button type="submit" class="btn gold">'+submitLabel+'</button></div>'
+    + '</form>';
+}
 function myAvatarBtnHtml(){
   /* Show whenever a student session exists — even if an admin/teacher
      session also lives on this phone (the owner testing as a student
@@ -6519,7 +6611,8 @@ function myAvatarBtnHtml(){
   if(!isGuardian()) return "";
   var kids = ownStudentRecords();
   var me = kids[0] || null;
-  var inner = (me && safeImg(me.photo)) ? '<img src="'+safeImg(me.photo)+'" alt="আমার ছবি" />' : "🎓";
+  var _ph = (me && me.photo) || myProfileData().photo;
+  var inner = safeImg(_ph) ? '<img src="'+safeImg(_ph)+'" alt="আমার ছবি" />' : "🎓";
   return '<button type="button" class="my-avatar-btn" data-act="open-my-profile" aria-label="আমার প্রোফাইল" title="আমার প্রোফাইল">'+inner+'</button>';
 }
 function studentProfileCardHtml(st, myFees, myRes, childLoading){
@@ -6539,17 +6632,20 @@ function studentProfileCardHtml(st, myFees, myRes, childLoading){
     + (due.length ? "⏳ বকেয়া: "+feeLine(due)+"<br/>" : "")
     + "মোট পরিশোধিত: <b>"+fmtMoney(paidAmt)+"</b>" + (dueAmt ? " • মোট বকেয়া: <b>"+fmtMoney(dueAmt)+"</b>" : "");
   function row(k,v){ return '<div class="profile-row"><span class="pr-k">'+k+'</span><span class="pr-v">'+v+'</span></div>'; }
+  var _prof = (typeof myProfileData==="function" && isMyChild(st)) ? myProfileData() : {};
+  var dName = _prof.name || st.name, dClass = _prof.className || st.className, dRoll = _prof.roll || st.roll;
   return '<section class="profile-idcard" aria-label="আমার প্রোফাইল">'
     + '<div class="pid-top">'
     + (safeImg(st.photo) ? '<img class="pid-photo" src="'+safeImg(st.photo)+'" alt="আমার ছবি" />' : '<div class="pid-photo-fallback">🎓</div>')
-    + '<div style="min-width:0"><span class="pid-id">আইডি: '+esc(studentDisplayId(st))+'</span><h3>'+esc(st.name)+'</h3>'
-    + '<div style="opacity:.92;font-size:14px">'+esc(st.className)+(st.section?" • "+esc(st.section):"")+' • রোল: '+esc(bnNum(Number(st.roll)||st.roll))+'</div></div></div>'
+    + '<div style="min-width:0"><span class="pid-id">আইডি: '+esc(studentDisplayId(st))+'</span><h3>'+esc(dName)+'</h3>'
+    + '<div style="opacity:.92;font-size:14px">'+esc(dClass)+(st.section?" • "+esc(st.section):"")+' • রোল: '+esc(bnNum(Number(dRoll)||dRoll))+'</div></div></div>'
     + '<div class="profile-rows">'
     + row("🪪 শিক্ষার্থী আইডি", "<b>"+esc(studentDisplayId(st))+"</b>")
-    + row("👤 নাম", esc(st.name))
-    + row("🏫 শ্রেণী", esc(st.className))
+    + row("👤 নাম", esc(dName))
+    + row("🏫 শ্রেণী", esc(dClass))
+    + (_prof.email ? row("✉️ ইমেইল", esc(_prof.email)) : "")
     + (st.section ? row("📚 শাখা/বিভাগ", esc(st.section)) : "")
-    + row("🔢 রোল", esc(bnNum(Number(st.roll)||st.roll)))
+    + row("🔢 রোল", esc(bnNum(Number(dRoll)||dRoll)))
     + row("📖 বিষয়সমূহ", subjects.map(function(x){ return '<span class="subj-chip">'+esc(x)+'</span>'; }).join(""))
     + row("💰 মাসিক বেতন", feeHtml)
     + '</div></section>';
@@ -6647,6 +6743,7 @@ function myProfileHtml(){
     return html + '<div class="card empty">প্রোফাইল দেখতে শিক্ষার্থী হিসেবে লগইন করুন।<br/><br/><button type="button" class="btn" data-act="goto" data-tab="mychild">শিক্ষার্থী লগইন করুন</button></div>';
   }
   if((ui.myChildIds===null || ui.myChildIds===undefined) && !ui.guardianIdsLoading) fetchMyChildIds();
+  fetchMyProfileFromAccount();
   var kids = ownStudentRecords();
   /* Auto-link BEFORE the unlinked message, every time the student
      list (re)arrives — a single early attempt used to be consumed
@@ -6668,15 +6765,11 @@ function myProfileHtml(){
     if(ui.guardianIdsLoading || !ui.guardianIdsFetchedAt)
       return html + '<div class="card empty">আপনার প্রোফাইল লোড হচ্ছে… একটু অপেক্ষা করুন।</div>' + profileLogoutHtml();
     var _classes = (D.classes && D.classes.length) ? D.classes : CLASSES_DEFAULT;
-    return html + '<section class="card"><p class="dim small" style="margin-top:0">আপনার নাম, শ্রেণী ও রোল দিন — আপনার সব তথ্য এই প্রোফাইলেই যুক্ত হয়ে যাবে।</p>'
-      + '<form data-form="student-self-link">'
-      + '<label class="f"><span>আপনার নাম</span><input type="text" name="name" required placeholder="যেমন: মোঃ রাহিম উদ্দিন" /></label>'
-      + '<label class="f"><span>শ্রেণী</span><select name="className" required><option value="">শ্রেণী বাছুন</option>'
-      + _classes.map(function(c){ return "<option>"+esc(c)+"</option>"; }).join("")
-      + '</select></label>'
-      + '<label class="f"><span>রোল</span><input type="text" name="roll" inputmode="numeric" required placeholder="যেমন: ৫" /></label>'
-      + '<div class="row-btns" style="margin-top:10px"><button type="submit" class="btn gold">প্রোফাইল যুক্ত করুন</button></div>'
-      + '</form></section>' + profileLogoutHtml();
+    var _prof = myProfileData();
+    return html + myProfilePhotoHtml(_prof)
+      + '<section class="card"><p class="dim small" style="margin-top:0">রেজিস্ট্রেশনের তথ্যই এখানে বসানো আছে — দরকার হলে ঠিক করে সংরক্ষণ করুন, আপনার সব তথ্য এই প্রোফাইলেই যুক্ত হয়ে যাবে।</p>'
+      + myProfileEditFormHtml(_prof, _classes, "প্রোফাইল যুক্ত করুন")
+      + '</section>' + profileLogoutHtml();
   }
   var me = null;
   if(ui.myChildId) me = kids.filter(function(x){ return String(x.id)===String(ui.myChildId); })[0] || null;
@@ -6691,7 +6784,11 @@ function myProfileHtml(){
   }
   ui.myChildId = me.id;
   if((fbRoot || restMode) && String(ui.childDataId)!==String(me.id)) loadChildData(me.id);
-  return html + studentDetailHtml(me) + profileLogoutHtml();
+  var _classes2 = (D.classes && D.classes.length) ? D.classes : CLASSES_DEFAULT;
+  var _edit = '<section class="card" style="margin-top:12px"><h2 class="sec-title" style="font-size:15px">✏️ প্রোফাইল ঠিক করুন</h2>'
+    + '<p class="dim small" style="margin-top:0">নাম, শ্রেণী, রোল বা ইমেইল বদলাতে হলে এখানে ঠিক করে সংরক্ষণ করুন।</p>'
+    + myProfileEditFormHtml(myProfileData(), _classes2, "সংরক্ষণ করুন") + '</section>';
+  return html + studentDetailHtml(me) + _edit + profileLogoutHtml();
 }
 
 /* Guardian-only private view: pick the class, then find the child by
@@ -11922,9 +12019,19 @@ function handlePhotoAttachFile(file){
    synchronous camera capture can use the exact same path.) */
 function applyPickedPhotoUrl(kind, url){
   if(kind==="myphoto"){
-    var _st=D.students.filter(function(x){ return String(x.id)===String(ui.myChildId); })[0];
-    if(!_st || !isMyChild(_st)){ toast("আগে নিজের প্রোফাইল খুলুন"); return; }
-    _st.photo=url; render(); toastAfter(pushOwnStudentPhoto(_st), "আপনার প্রোফাইল ছবি সংরক্ষণ হয়েছে"); return;
+    var _st=D.students.filter(function(x){ return String(x.id)===String(ui.myChildId); })[0]
+      || ownStudentRecords()[0] || null;
+    if(_st && isMyChild(_st)){
+      _st.photo=url; saveMyProfileLocal({photo:url}); render();
+      toastAfter([pushOwnStudentPhoto(_st)], "আপনার প্রোফাইল ছবি সংরক্ষণ হয়েছে");
+      persistMyProfile({photo:url});
+      return;
+    }
+    /* Not linked yet: keep the photo on the own account profile so it
+       shows in the top circle now and carries over once linked. */
+    saveMyProfileLocal({photo:url}); render();
+    persistMyProfile({photo:url}, function(ok){ toast(ok ? "আপনার প্রোফাইল ছবি সংরক্ষণ হয়েছে" : "ছবি এই ফোনে সংরক্ষণ হয়েছে — ইন্টারনেট এলে আবার চেষ্টা করুন"); });
+    return;
   }
   if(kind==="student") ui.pendingStudentPhoto=url;
   else if(kind==="teacher") ui.pendingTeacherPhoto=url;
@@ -12230,6 +12337,8 @@ document.addEventListener("submit", function(e){
     if(!gph || !gpw){ toast("ফোন নম্বর ও পাসওয়ার্ড দিন"); return; }
     var finishGuardianLogin = function(acc){
       guardianPhone=gph; clearAdminReveal(); try{ localStorage.setItem(GUARDIAN_SESSION_KEY, gph); }catch(err){}
+      ui._profileFetchedPhone = "";
+      if(acc) saveMyProfileLocal({ name:acc.profileName||"", className:acc.profileClass||"", roll:acc.profileRoll||"", section:acc.profileSection||"", email:acc.email||"", photo:acc.profilePhoto||"" });
       ui.tab="mychild"; ui.myChildIds=null; ui.myChildId=null; ui.needsAuthRelogin=false;
       fetchMyChildIds(function(){ if(!ui.myChildIds || !ui.myChildIds.length) autoLinkMyChildrenByPhone(gph); try{ tagGuardianForPush(); }catch(e){} scheduleCallGuardianPoll(); syncNativeDeviceFlags(); toast("শিক্ষার্থী লগইন হয়েছে — স্বাগতম"); });
       render();
@@ -12349,7 +12458,7 @@ document.addEventListener("submit", function(e){
           var sd={ name:rName, fatherName:"", motherName:"", roll:String(rRoll).trim(), idNumber:"", className:rClass, section:rSection, guardianPhone:rPhone, guardianPhones:[rPhone], photo:"" };
           sd.id=uid(); D.students.push(sd);
           /* Login account — EXACTLY the guardian-signup shape. */
-          var na={ phone:rPhone, pwHash:h, email:"", createdAt:new Date().toISOString() };
+          var na={ phone:rPhone, pwHash:h, email:"", profileName:rName, profileClass:rClass, profileRoll:String(rRoll).trim(), profileSection:rSection||"", profilePhoto:"", createdAt:new Date().toISOString() };
           if(authUid) na.authUid=authUid;
           saveGuardianAccount(na, function(saveOk){
             if(!saveOk){
@@ -12363,6 +12472,8 @@ document.addEventListener("submit", function(e){
                their own record at once — the self-link local-visibility
                trick; the durable link is pushed below. */
             guardianPhone=rPhone; clearAdminReveal(); try{ localStorage.setItem(GUARDIAN_SESSION_KEY, rPhone); }catch(err){}
+            ui._profileFetchedPhone = rPhone;
+            saveMyProfileLocal({ name:rName, className:rClass, roll:String(rRoll).trim(), section:rSection||"", email:"", photo:"" });
             ui.myChildIds=[sd.id]; ui.guardianIdsFetchedAt=Date.now();
             try{ localStorage.setItem(GUARDIAN_CHILDREN_KEY, JSON.stringify(ui.myChildIds)); }catch(e){}
             /* Land straight on the new student's own profile card —
@@ -12554,9 +12665,21 @@ document.addEventListener("submit", function(e){
        finds their own record here. Exact match only — a wrong or
        ambiguous match links NOTHING. */
     if(!isGuardian()){ toast("শুধু শিক্ষার্থী নিজের তথ্য যুক্ত করতে পারেন"); return; }
+    var slEmail = String(v("email")||"").trim().toLowerCase();
+    if(slEmail && (slEmail.indexOf("@")<1 || slEmail.indexOf(".")<slEmail.indexOf("@"))){ toast("সঠিক ইমেইল দিন"); return; }
+    /* Always persist the profile itself (name/class/roll/email) on the
+       own account first — even if the school record match fails, the
+       boxes must never come back empty. */
+    persistMyProfile({ name:String(v("name")||"").trim(), className:v("className"), roll:String(v("roll")||"").trim(), email:slEmail });
     var slRes = selfLinkStudentByNameRoll(v("name"), v("className"), v("roll"), guardianPhone);
-    if(slRes==="linked"){ ui.sheet=null; ui.tab="profile"; render(); toastAfter([save(), ui._selfLinkWrite], "তথ্য যুক্ত হয়েছে"); }
-    else if(slRes==="not-found") toast("তথ্য পাওয়া যায়নি — নাম, শ্রেণী ও রোল আবার দেখে দিন, অথবা অ্যাডমিনের সাথে যোগাযোগ করুন");
+    if(slRes==="linked" || slRes==="already"){
+      ui.sheet=null; ui.tab="profile";
+      var _linkedSt = ownStudentRecords()[0];
+      var _lp = myProfileData().photo;
+      if(_linkedSt && _lp && !_linkedSt.photo){ _linkedSt.photo=_lp; pushOwnStudentPhoto(_linkedSt); }
+      render(); toastAfter([save(), ui._selfLinkWrite], "প্রোফাইল সংরক্ষণ হয়েছে");
+    }
+    else if(slRes==="not-found"){ render(); toast("প্রোফাইল সংরক্ষণ হয়েছে, কিন্তু স্কুলের রেকর্ডে এই নাম-শ্রেণী-রোল মেলেনি — অ্যাডমিনের সাথে যোগাযোগ করুন"); }
     else if(slRes==="ambiguous") toast("একাধিক মিল পাওয়া গেছে — অ্যাডমিনের সাথে যোগাযোগ করুন");
     else if(slRes==="already") toast("এই তথ্যটি ইতিমধ্যে আপনার সাথে যুক্ত আছে");
     else if(slRes==="full") toast("এই শিক্ষার্থীর সাথে ইতিমধ্যে সর্বোচ্চ ৪টি নম্বর যুক্ত আছে — অ্যাডমিনের সাথে যোগাযোগ করুন");
