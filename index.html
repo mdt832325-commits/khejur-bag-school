@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2315-cameraspeed" />
+<meta name="app-version" content="20261227-2350-nativecamera" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -6490,7 +6490,6 @@ function render(){
   if(ui.sheet==="share") html += shareSheetHtml(s);
   if(ui.sheet==="install") html += installSheetHtml();
   if(ui.sheet==="apk") html += apkSheetHtml();
-  if(ui.sheet==="camera") html += cameraSheetHtml();
   if(ui.sheet==="homework-photo") html += homeworkPhotoSheetHtml();
   if(ui.sheet==="resultfile") html += resultFileSheetHtml();
   if(ui.sheet==="noticefile") html += noticeFileSheetHtml();
@@ -8367,138 +8366,53 @@ function teacherLoginHtml(){
   return html;
 }
 
-/* ---------------- in-app camera (ported from the madrasa app) ----------------
-   The 📷 ক্যামেরা buttons do NOT use a file input: Android WebView
-   does not honour the capture attribute, so a capture file input
-   falls through to the gallery chooser. This sheet instead shows the
-   live camera inside the app via getUserMedia. "ছবি তুলুন" draws the
-   video frame to a canvas (max 800px, JPEG 0.8) and feeds it into the
-   same handlePhotoFile() as a gallery pick, so the preview/save flow
-   is identical. The stream is stopped on capture, on cancel, and
-   whenever the sheet closes. If the camera cannot start (no camera /
-   permission denied), the sheet STAYS OPEN with a clear Bengali
-   message and an "আবার চেষ্টা করুন" retry button. Only after a
-   SECOND consecutive failure does the sheet close and the gallery
-   picker open instead.
-   NOTE: inside the installed school APK this also needs a native
-   rebuild — CAMERA permission + onPermissionRequest grant in
-   MainActivity (like madrasa APK v1.0.6). HTML alone is not enough. */
+/* ---------------- camera (phone's own camera app) ----------------
+   The 📷 ক্যামেরা buttons open the PHONE'S OWN camera through a
+   native capture file input (<input type=file accept=image/*
+   capture=environment>) — the same proven file-input mechanism as
+   the gallery pick (ensurePhotoAttachInput), which works reliably
+   in the installed APK's WebView. The old in-app getUserMedia
+   modal is GONE: on the user's phone its preview showed a dead
+   play-button overlay and none of its buttons (ছবি তুলুন / বাতিল /
+   X) responded, trapping him in the sheet. In a browser the
+   capture input opens the camera directly; in the APK WebView
+   (which ignores the capture attribute) it opens the system
+   chooser, where Camera sits beside Gallery — either way a real,
+   working camera, never a dead modal. The taken photo lands in
+   handlePhotoAttachFile exactly like a gallery pick (ID-card scan
+   routes through handlePhotoFile, which reads the card text). */
 var cameraStream=null, cameraStarting=false, cameraFailCount=0;
-function cameraSheetHtml(){
-  var body = '<div class="sheet-scrim" data-act="sheet-scrim"><div class="sheet" role="dialog" aria-label="ক্যামেরা">'
-    + '<h2>📷 ক্যামেরা<button type="button" class="close-x" data-act="camera-cancel" aria-label="বন্ধ করুন">'+icon("x","sm")+"</button></h2>"
-    + '<p class="dim small" style="margin:0 0 10px">ছবিটা ক্যামেরায় দেখে "ছবি তুলুন" চাপুন — তোলা ছবিটা সরাসরি এখানে বসে যাবে।</p>'
-    + '<video id="cameraVideo" autoplay playsinline muted disablepictureinpicture controlslist="nodownload nofullscreen noremoteplayback" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px;background:#000;min-height:200px"></video>'
-    + '<p class="dim small" id="cameraStatus" style="margin:8px 0 0">ক্যামেরা চালু হচ্ছে…</p>'
-    + '<div class="row-btns" style="margin-top:10px"><button type="button" class="btn gold" data-act="camera-capture">📸 ছবি তুলুন</button>'
-    + '<button type="button" class="btn gold" id="cameraRetryBtn" data-act="camera-retry" style="display:none">আবার চেষ্টা করুন</button>'
-    + '<button type="button" class="btn ghost" data-act="camera-cancel">বাতিল</button></div>'
-    + "</div></div>";
-  return body;
+var cameraCaptureInput=null;
+function ensureCameraCaptureInput(){
+  if(cameraCaptureInput) return cameraCaptureInput;
+  var inp=document.createElement("input");
+  inp.type="file"; inp.accept="image/*"; inp.setAttribute("capture","environment");
+  inp.style.cssText="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;";
+  inp.addEventListener("change", function(){
+    var f=inp.files && inp.files[0];
+    if(f){
+      if(typeof idcardScanActive==="function" && idcardScanActive()) handlePhotoFile(f);
+      else handlePhotoAttachFile(f);
+    }
+    try{ inp.value=""; }catch(e){}
+  });
+  document.body.appendChild(inp);
+  cameraCaptureInput=inp;
+  return inp;
 }
-function attachCameraVideo(){
-  var v=document.getElementById("cameraVideo");
-  if(!v || !cameraStream) return;
-  try{
-    /* WebView needs the PROPERTIES set, not just attributes — without
-       muted=true as a property, play() is rejected and Android shows
-       the big native play-button overlay instead of the preview. */
-    v.muted=true; v.autoplay=true; v.playsInline=true;
-    v.removeAttribute("controls");
-    if(v.srcObject!==cameraStream) v.srcObject=cameraStream;
-    var tryPlay=function(){ try{ var p=v.play(); if(p&&p.catch) p.catch(function(){}); }catch(e){} };
-    v.onloadedmetadata=tryPlay; v.oncanplay=tryPlay;
-    v.onplaying=function(){ var st=document.getElementById("cameraStatus"); if(st) st.textContent="ক্যামেরা চালু আছে — ছবি তুলুন"; };
-    tryPlay();
-  }catch(e){}
-}
+/* Kept for the sheet-close handlers: there is no in-app stream any
+   more, so this only clears the legacy state. */
 function stopCameraStream(){
   if(cameraStream){ try{ cameraStream.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} }); }catch(e){} cameraStream=null; }
   cameraStarting=false;
-  var v=document.getElementById("cameraVideo");
-  if(v){ try{ v.srcObject=null; }catch(e){} }
 }
-function closeCameraSheetFallback(){
-  ui.sheet=null;
-  stopCameraStream();
-  render();
-  ensurePhotoAttachInput();
-  photoAttachInput.click();
-}
-function startCameraStream(){
-  if(cameraStream){ attachCameraVideo(); return; }
-  if(cameraStarting) return;
-  if(!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia!=="function"){
-    toast("ক্যামেরা খোলা যায়নি — গ্যালারি থেকে ছবি বেছে নিন");
-    closeCameraSheetFallback();
-    return;
-  }
-  cameraStarting=true;
-  function onCamOk(stream){
-    cameraStarting=false; cameraStream=stream; attachCameraVideo();
-    var st=document.getElementById("cameraStatus"); if(st) st.textContent="ক্যামেরা চালু আছে — ছবি তুলুন";
-  }
-  function onCamFail(){
-    cameraStarting=false;
-    cameraFailCount++;
-    if(cameraFailCount>=2){
-      toast("ক্যামেরা খোলা যায়নি — গ্যালারি থেকে ছবি বেছে নিন");
-      closeCameraSheetFallback();
-      return;
-    }
-    var st=document.getElementById("cameraStatus");
-    if(st) st.textContent="ক্যামেরার অনুমতি দেওয়া হয়নি — আবার চেষ্টা করুন";
-    var rb=document.getElementById("cameraRetryBtn");
-    if(rb){ try{ rb.style.display=""; }catch(e){} }
-    toast("ক্যামেরার অনুমতি দেওয়া হয়নি — আবার চেষ্টা করুন");
-  }
-  try{
-    navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ideal:"environment"}, width:{ideal:640}, height:{ideal:480} }, audio:false }).then(onCamOk).catch(function(){
-      try{ navigator.mediaDevices.getUserMedia({ video:true, audio:false }).then(onCamOk).catch(onCamFail); }catch(e){ onCamFail(); }
-    });
-  }catch(e){ onCamFail(); }
-}
+/* Every 📷 button (profile, homework, result file, logo, student/
+   teacher/founder photo, ID-card scan) funnels through here via
+   pendingPhotoKind + the draft stashes in the click handlers. */
 function openCameraSheet(){
-  ui.sheet="camera";
-  cameraFailCount=0;
-  render();
-  startCameraStream();
-}
-function retryCameraStream(){
-  var st=document.getElementById("cameraStatus");
-  if(st) st.textContent="ক্যামেরা চালু হচ্ছে…";
-  var rb=document.getElementById("cameraRetryBtn");
-  if(rb){ try{ rb.style.display="none"; }catch(e){} }
-  startCameraStream();
-}
-function captureCameraPhoto(){
-  toast("ছবি তোলা হচ্ছে…");
-  var v=document.getElementById("cameraVideo");
-  if(!cameraStream || !v || !v.videoWidth){
-    toast("ক্যামেরা এখনো চালু হচ্ছে — একটু অপেক্ষা করে আবার চাপুন");
-    return;
-  }
-  var maxW=800, scale=v.videoWidth>maxW?maxW/v.videoWidth:1;
-  var cv=document.createElement("canvas");
-  cv.width=Math.max(1, Math.round(v.videoWidth*scale));
-  cv.height=Math.max(1, Math.round(v.videoHeight*scale));
-  var cx=cv.getContext("2d");
-  if(!cx){ toast("ছবি তোলা যায়নি — আবার চেষ্টা করুন"); return; }
-  cx.drawImage(v,0,0,cv.width,cv.height);
-  var kind=pendingPhotoKind||"student";
-  /* Synchronous: toDataURL returns the JPEG right away. The old async
-     blob round-trip never called back on the user's phone
-     (WebGL-dead WebView), so a taken photo silently never arrived. */
-  var url="";
-  try{ url=cv.toDataURL("image/jpeg", 0.8); }catch(e){ url=""; }
-  if(!url || url.indexOf("data:image/")!==0){ toast("ছবি তোলা যায়নি — আবার চেষ্টা করুন"); return; }
-  stopCameraStream();
   ui.sheet=null;
-  render();
-  /* A camera capture supersedes any in-flight gallery decode for this
-     kind — the late gallery result must never overwrite it. */
-  photoPickSeq[kind]=(photoPickSeq[kind]||0)+1;
-  applyPickedPhotoUrl(kind, url);
+  ensureCameraCaptureInput();
+  cameraCaptureInput.click();
 }
 
 /* ---------------- কুইজ প্রতিযোগিতা (student panel) ----------------
@@ -11584,11 +11498,6 @@ function afterRender(){
   if(ui.tab==="guardianmsg"){ fetchGuardianMessages(); if(isGuardian()) scheduleGuardianChatPoll(); }
   if(ui.tab==="complaints") fetchOwnComplaintReplies();
   try{ var _imgs=document.querySelectorAll("img:not([loading])"); for(var _ii=0;_ii<_imgs.length;_ii++){ _imgs[_ii].loading="lazy"; _imgs[_ii].decoding="async"; } }catch(e){}
-  if(ui.sheet==="camera"){
-    var v=document.getElementById("cameraVideo");
-    if(v && cameraStream) attachCameraVideo();
-    else if(!cameraStarting) startCameraStream();
-  }
   if(ui.sheet==="share"){
     var box = document.getElementById("qrBox");
     var link = effectiveShareLink();
@@ -11788,8 +11697,8 @@ document.addEventListener("click", function(e){
     ui.entryMode=null; ui.tab="home"; render(); toast("শিক্ষক লগআউট হয়েছে");
   }
   else if(act==="teacher-mode"){ ui.teacherMode=el.getAttribute("data-mode")||"login"; render(); }
-  else if(act==="camera-capture"){ captureCameraPhoto(); }
-  else if(act==="camera-retry"){ retryCameraStream(); }
+  else if(act==="camera-capture"){ openCameraSheet(); }
+  else if(act==="camera-retry"){ openCameraSheet(); }
   else if(act==="camera-cancel"){ idcardScanAt=0; stopCameraStream(); ui.sheet=null; render(); }
   else if(act==="homework-photo-remove"){ var ri=Number(el.getAttribute("data-idx")||"0"); if(Array.isArray(ui.pendingHomeworkPhotos)) ui.pendingHomeworkPhotos.splice(ri,1); updateHomeworkPhotoThumbs(); }
   else if(act==="homework-photo-view"){ ui.homeworkPhotoId=el.getAttribute("data-id")||""; ui.homeworkPhotoIdx=Number(el.getAttribute("data-idx")||"0"); ui.sheet="homework-photo"; render(); }
