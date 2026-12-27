@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2115-profilefix" />
+<meta name="app-version" content="20261227-2125-autolink" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -2720,34 +2720,55 @@ function idsFromGuardianChildren(v){
   if(v && typeof v === "object") return Object.keys(v).filter(function(k){ return !!v[k]; });
   return [];
 }
+function readLinkNode(path){
+  /* Promise<ids[]|null> — null = read failed (denied/offline), [] = node
+     exists-or-not but holds no link. The distinction matters: a denied
+     read must never be reported as "no student linked". */
+  if(restMode && fbDbUrl) return restGet(path).then(idsFromGuardianChildren).catch(function(){ return null; });
+  if(fbRoot) return fbRoot.child(path).once("value").then(function(snap){ return idsFromGuardianChildren(snap.val()); }).catch(function(){ return null; });
+  if(fbDbUrl) return restGet(path).then(idsFromGuardianChildren).catch(function(){ return null; });
+  return Promise.resolve(null);
+}
+function healGuardianLinkMaps(ids){
+  /* Write the merged link back to EVERY location readers/rules use, so
+     a link written in only one place (self-registration wrote only
+     private/*, admin sync writes only the top level) becomes visible
+     everywhere. All four paths are owner-writable under rules v3
+     (auth email begins with own phone / auth.uid === own uid); a
+     failed heal is silent — the in-memory link already works. */
+  if(!ids || !ids.length || !guardianPhone) return;
+  var byUid = {}; ids.forEach(function(id){ byUid[id] = true; });
+  try{
+    if(fbRoot && !restMode){
+      fbRoot.child("guardianChildren").child(guardianPhone).set(ids).catch(function(){});
+      fbPriv.child("guardianChildren").child(guardianPhone).set(ids).catch(function(){});
+      if(fbAuthUser && fbAuthUser.uid){
+        fbRoot.child("guardianChildrenByUid").child(fbAuthUser.uid).set(byUid).catch(function(){});
+        fbPriv.child("guardianChildrenByUid").child(fbAuthUser.uid).set(byUid).catch(function(){});
+      }
+    } else if(fbDbUrl){
+      restPut("guardianChildren/" + guardianPhone, ids).catch(function(){});
+      restPut("private/guardianChildren/" + guardianPhone, ids).catch(function(){});
+      if(fbAuthUser && fbAuthUser.uid){
+        restPut("guardianChildrenByUid/" + fbAuthUser.uid, byUid).catch(function(){});
+        restPut("private/guardianChildrenByUid/" + fbAuthUser.uid, byUid).catch(function(){});
+      }
+    }
+  }catch(e){}
+}
 function fetchMyChildIds(cb){
   if(!guardianPhone) return;
   if(ui.myChildIds!==null && ui.myChildIds!==undefined){ if(cb) cb(); return; }
   if(ui.guardianIdsLoading) return;
   ui.guardianIdsLoading = true;
-  /* When signed in via Firebase Auth, the UID-keyed mapping is the one
-     the security rules enforce — prefer it over the phone-keyed map. */
-  if(fbAuthUser && fbAuthUser.uid){
-    var uidDone = function(ids){
-      ui.myChildIds = Array.isArray(ids) ? ids : [];
-      ui.guardianIdsFetchedAt = Date.now();
-      ui.guardianIdsLoading = false;
-      try{ localStorage.setItem(GUARDIAN_CHILDREN_KEY, JSON.stringify(ui.myChildIds)); }catch(e){}
-      if(cb) cb();
-      /* Fetch callback — can resolve mid-pick (incl. the 10-min staleness
-         re-fetch). Hold instead of rebuilding. */
-      holdOrRender();
-    };
-    if(restMode && fbDbUrl){ restGet("guardianChildrenByUid/" + fbAuthUser.uid).then(function(v){ uidDone(idsFromGuardianChildren(v)); }).catch(function(){ uidDone([]); }); return; }
-    if(fbRoot){
-      fbRoot.child("guardianChildrenByUid").child(fbAuthUser.uid).once("value").then(function(snap){ uidDone(idsFromGuardianChildren(snap.val())); }).catch(function(){ uidDone([]); });
-      return;
-    }
-  }
   var stored = [];
   try{ stored = JSON.parse(localStorage.getItem(GUARDIAN_CHILDREN_KEY)||"[]") || []; }catch(e){ stored = []; }
   var done = function(ids){
     ui.myChildIds = Array.isArray(ids) ? ids : [];
+    /* Exact phone match on any record this device can see (local /
+       admin-restored phones) links automatically too — before any
+       "not linked" message is shown. */
+    try{ if(typeof autoLinkMyChildrenByPhone==="function") autoLinkMyChildrenByPhone(guardianPhone); }catch(e){}
     ui.guardianIdsFetchedAt = Date.now();
     ui.guardianIdsLoading = false;
     try{ localStorage.setItem(GUARDIAN_CHILDREN_KEY, JSON.stringify(ui.myChildIds)); }catch(e){}
@@ -2760,13 +2781,35 @@ function fetchMyChildIds(cb){
     done(D.students.filter(function(s){ return studentHasGuardianPhone(s, guardianPhone); }).map(function(s){ return s.id; }));
     return;
   }
-  if(restMode && fbDbUrl){ restGet("guardianChildren/"+guardianPhone).then(function(v){ done(idsFromGuardianChildren(v)); }).catch(function(){ done(stored); }); return; }
-  if(fbRoot){
-    fbRoot.child("guardianChildren").child(guardianPhone).once("value").then(function(snap){ done(idsFromGuardianChildren(snap.val())); }).catch(function(){ done(stored); });
-    setTimeout(function(){ if(ui.guardianIdsLoading && fbDbUrl){ restGet("guardianChildren/"+guardianPhone).then(function(v){ if(v) done(idsFromGuardianChildren(v)); }).catch(function(){}); } }, 4000);
-    return;
+  /* Read ALL link locations and merge (27 Dec auto-link fix): the
+     link may live in the top-level maps (admin sync), the private/*
+     maps (self-registration / self-link writes), keyed by phone or
+     by Auth UID. Reading only guardianChildrenByUid/<uid> returned
+     [] for a self-registered student whose link sat in
+     private/guardianChildren/<phone>, so the profile wrongly said
+     no student was linked to the number. Every path here is
+     owner-readable under rules v3; privacy is unchanged — only this
+     phone's / this UID's own nodes are ever read. */
+  var paths = ["guardianChildren/" + guardianPhone, "private/guardianChildren/" + guardianPhone];
+  if(fbAuthUser && fbAuthUser.uid){
+    paths.push("guardianChildrenByUid/" + fbAuthUser.uid);
+    paths.push("private/guardianChildrenByUid/" + fbAuthUser.uid);
   }
-  done(stored);
+  Promise.all(paths.map(readLinkNode)).then(function(results){
+    var merged = [], seen = {}, anyRead = false;
+    results.forEach(function(ids){
+      if(ids===null) return;
+      anyRead = true;
+      ids.forEach(function(id){
+        if(id===null || id===undefined || id==="") return;
+        var k = String(id);
+        if(!seen[k]){ seen[k] = true; merged.push(id); }
+      });
+    });
+    if(!anyRead){ done(stored); return; }
+    if(merged.length) healGuardianLinkMaps(merged);
+    done(merged);
+  }).catch(function(){ done(stored); });
 }
 
 /* An admin unlink only bites on the student's phone once the child
@@ -3364,7 +3407,8 @@ function pushSelfLinkToPrivate(studentId, phones, phone){
     if(fbPriv && !restMode){
       var writes = [
         confirmWrite(fbPriv.child("phones").child("s_"+studentId).set(phones)),
-        confirmWrite(fbPriv.child("guardianChildren").child(phone).set(ids))
+        confirmWrite(fbPriv.child("guardianChildren").child(phone).set(ids)),
+        confirmWrite(fbRoot.child("guardianChildren").child(phone).set(ids))
       ];
       if(fbAuthUser && fbAuthUser.uid){
         writes.push(confirmWrite(fbPriv.child("guardianChildrenByUid").child(fbAuthUser.uid).once("value").then(function(snap){
@@ -3373,7 +3417,10 @@ function pushSelfLinkToPrivate(studentId, phones, phone){
           if(cur && typeof cur==="object" && !Array.isArray(cur)){ Object.keys(cur).forEach(function(k){ if(cur[k]) next[k]=true; }); }
           else if(Array.isArray(cur)){ cur.forEach(function(id){ if(id) next[id]=true; }); }
           next[studentId]=true;
-          return fbPriv.child("guardianChildrenByUid").child(fbAuthUser.uid).set(next);
+          return Promise.all([
+            fbPriv.child("guardianChildrenByUid").child(fbAuthUser.uid).set(next),
+            fbRoot.child("guardianChildrenByUid").child(fbAuthUser.uid).set(next)
+          ]).then(function(){ return true; });
         })));
       }
       return Promise.all(writes).then(function(rs){ return rs.every(Boolean); });
@@ -3383,7 +3430,8 @@ function pushSelfLinkToPrivate(studentId, phones, phone){
     if(!base) return Promise.resolve(isLocalOnlyMode() && persistLocal());
     var rw = [
       confirmFetch(fetch(base+"/schoolApp/v1/private/phones/s_"+studentId+".json"+authQuery(), { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(phones) })),
-      confirmFetch(fetch(base+"/schoolApp/v1/private/guardianChildren/"+phone+".json"+authQuery(), { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(ids) }))
+      confirmFetch(fetch(base+"/schoolApp/v1/private/guardianChildren/"+phone+".json"+authQuery(), { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(ids) })),
+      confirmFetch(fetch(base+"/schoolApp/v1/guardianChildren/"+phone+".json"+authQuery(), { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(ids) }))
     ];
     if(fbAuthUser && fbAuthUser.uid){
       rw.push(confirmFetch(fetch(base+"/schoolApp/v1/private/guardianChildrenByUid/"+fbAuthUser.uid+".json"+authQuery())
@@ -3393,7 +3441,10 @@ function pushSelfLinkToPrivate(studentId, phones, phone){
           if(cur && typeof cur==="object" && !Array.isArray(cur)){ Object.keys(cur).forEach(function(k){ if(cur[k]) next[k]=true; }); }
           else if(Array.isArray(cur)){ cur.forEach(function(id){ if(id) next[id]=true; }); }
           next[studentId]=true;
-          return fetch(base+"/schoolApp/v1/private/guardianChildrenByUid/"+fbAuthUser.uid+".json"+authQuery(), { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(next) });
+          return Promise.all([
+            fetch(base+"/schoolApp/v1/private/guardianChildrenByUid/"+fbAuthUser.uid+".json"+authQuery(), { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(next) }),
+            fetch(base+"/schoolApp/v1/guardianChildrenByUid/"+fbAuthUser.uid+".json"+authQuery(), { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(next) })
+          ]).then(function(rs){ return rs[0]; });
         })));
     }
     return Promise.all(rw).then(function(rs){ return rs.every(Boolean); });
@@ -6647,9 +6698,21 @@ function myProfileHtml(){
   }
   if((ui.myChildIds===null || ui.myChildIds===undefined) && !ui.guardianIdsLoading) fetchMyChildIds();
   var kids = ownStudentRecords();
-  if(!kids.length && ui.guardianIdsFetchedAt && ui._profileAutoLinkPhone!==guardianPhone){
-    ui._profileAutoLinkPhone = guardianPhone;
+  /* Auto-link BEFORE the unlinked message, every time the student
+     list (re)arrives — a single early attempt used to be consumed
+     before D.students loaded, and the link maps were never re-read. */
+  var _alKey = guardianPhone + "|" + ((D.students||[]).length);
+  if(!kids.length && ui.guardianIdsFetchedAt && ui._profileAutoLinkKey!==_alKey){
+    ui._profileAutoLinkKey = _alKey;
     if(autoLinkMyChildrenByPhone(guardianPhone)) kids = ownStudentRecords();
+  }
+  if(!kids.length && ui.guardianIdsFetchedAt && !ui.guardianIdsLoading && ui._profileLinkRetryPhone!==guardianPhone){
+    /* One forced re-read of every link location on profile open, in
+       case the login fetch ran before Auth restored / link landed. */
+    ui._profileLinkRetryPhone = guardianPhone;
+    ui.myChildIds = null; ui.guardianIdsFetchedAt = 0;
+    fetchMyChildIds();
+    return html + '<div class="card empty">আপনার প্রোফাইল লোড হচ্ছে… একটু অপেক্ষা করুন।</div>';
   }
   if(!kids.length){
     if(ui.guardianIdsLoading || !ui.guardianIdsFetchedAt)
