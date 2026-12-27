@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261226-1445-delconfirm" />
+<meta name="app-version" content="20261227-1630-adminstats" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -9306,6 +9306,84 @@ function dailyQuizHtml(){
   return html;
 }
 
+/* ---------------- অ্যাডমিন পরিসংখ্যান (admin stats, 27 Dec 2026) ----------------
+   Read-only counts computed live from D.students / D.attendance.
+   Student records carry no admission date, so "মোট ভর্তি/নিবন্ধিত" is
+   simply the total number of student records in the app. Today's
+   attendance = present+late across every class key "class|today". */
+function adminStatsData(){
+  var today = todayStr();
+  var byClass = {}, attByClass = {};
+  (D.classes||[]).forEach(function(c){ byClass[c]=0; attByClass[c]={present:0,absent:0,taken:false}; });
+  (D.students||[]).forEach(function(x){
+    var c = x.className || "অন্যান্য";
+    if(byClass[c]===undefined){ byClass[c]=0; attByClass[c]={present:0,absent:0,taken:false}; }
+    byClass[c]++;
+  });
+  var totPresent=0, totAbsent=0, classesTaken=0;
+  Object.keys(attByClass).forEach(function(c){
+    var day = (D.attendance||{})[c+"|"+today] || {};
+    var ids = Object.keys(day);
+    if(ids.length){ attByClass[c].taken=true; classesTaken++; }
+    ids.forEach(function(id){
+      if(day[id]==="present"||day[id]==="late"){ attByClass[c].present++; totPresent++; }
+      else if(day[id]==="absent"){ attByClass[c].absent++; totAbsent++; }
+    });
+  });
+  return { today:today, total:(D.students||[]).length, byClass:byClass,
+           attByClass:attByClass, totPresent:totPresent, totAbsent:totAbsent,
+           classesTaken:classesTaken, teachers:(D.teachers||[]).length };
+}
+function adminStatsSummaryHtml(){
+  var st = adminStatsData();
+  function box(label, val, sub, color){
+    return '<div style="flex:1;min-width:100px;background:var(--surface);border:1px solid var(--border);border-top:4px solid '+color+';border-radius:14px;padding:12px 10px;text-align:center">'
+      + '<div style="font-size:26px;font-weight:800;line-height:1.1">'+bnNum(val)+'</div>'
+      + '<div style="font-size:13px;font-weight:700;margin-top:2px">'+label+'</div>'
+      + '<div class="dim" style="font-size:11px">'+sub+'</div></div>';
+  }
+  return '<section class="card" style="border-top:4px solid var(--gold)">'
+    + '<h2 class="sec-title" style="font-size:17px">📊 বিদ্যালয়ের হিসাব — এক নজরে</h2>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+    + box("মোট শিক্ষার্থী", st.total, "ভর্তি/নিবন্ধিত সবাই", "#1d4ed8")
+    + box("আজ উপস্থিত", st.totPresent, fmtDateBn(st.today), "#16a34a")
+    + box("আজ অনুপস্থিত", st.totAbsent, bnNum(st.classesTaken)+" ক্লাসের হাজিরা হয়েছে", "#dc2626")
+    + box("মোট শিক্ষক", st.teachers, bnNum((D.classes||[]).length)+"টি ক্লাস", "#d97706")
+    + '</div>'
+    + '<p class="dim small" style="margin:10px 0 0">কোন ক্লাসে কতজন শিক্ষার্থী আর আজ কতজন উপস্থিত — বিস্তারিত দেখতে উপরের <b>📊 পরিসংখ্যান</b> বোতামে চাপ দিন।</p>'
+    + '</section>';
+}
+function adminStatsHtml(){
+  var st = adminStatsData();
+  var classes = (D.classes||[]).slice();
+  Object.keys(st.byClass).forEach(function(c){ if(classes.indexOf(c)<0) classes.push(c); });
+  var maxN = 1;
+  classes.forEach(function(c){ if(st.byClass[c]>maxN) maxN=st.byClass[c]; });
+  var html = '<section class="card"><h2 class="sec-title" style="font-size:17px">🎓 কোন ক্লাসে কতজন শিক্ষার্থী</h2>';
+  if(!st.total){
+    html += '<p class="dim" style="margin:0">এখনো কোনো শিক্ষার্থী যোগ হয়নি। শিক্ষার্থী যোগ/নিবন্ধন হলেই এখানে হিসাব দেখা যাবে।</p>';
+  } else {
+    html += classes.map(function(c){
+      var n = st.byClass[c]||0, att = st.attByClass[c]||{present:0,absent:0,taken:false};
+      var pct = Math.round(n*100/maxN);
+      var attTxt = att.taken
+        ? 'আজ উপস্থিত <b style="color:#16a34a">'+bnNum(att.present)+'</b> • অনুপস্থিত <b style="color:#dc2626">'+bnNum(att.absent)+'</b>'
+        : '<span class="dim">আজ হাজিরা এখনো হয়নি</span>';
+      return '<div style="padding:10px 0;border-bottom:1px solid var(--border)">'
+        + '<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">'+esc(c)+' শ্রেণী</b>'
+        + '<span class="pill gold">'+bnNum(n)+' জন</span></div>'
+        + '<div style="height:10px;border-radius:999px;background:var(--border);margin:7px 0 5px;overflow:hidden">'
+        + '<div style="height:100%;width:'+pct+'%;border-radius:999px;background:linear-gradient(90deg,#1d4ed8,#0ea5e9)"></div></div>'
+        + '<div style="font-size:13px">'+attTxt+'</div></div>';
+    }).join("");
+    html += '<p style="margin:12px 0 0;font-size:16px"><b>সব ক্লাস মিলিয়ে মোট শিক্ষার্থী: '+bnNum(st.total)+' জন</b></p>'
+      + '<p class="dim small" style="margin:4px 0 0">আজ ('+fmtDateBn(st.today)+') সব ক্লাস মিলিয়ে উপস্থিত '+bnNum(st.totPresent)+' জন, অনুপস্থিত '+bnNum(st.totAbsent)+' জন। '
+      + bnNum(st.classesTaken)+'টি ক্লাসের হাজিরা নেওয়া হয়েছে।</p>';
+  }
+  html += '</section>';
+  return html;
+}
+
 function adminHtml(){
   if(!isAdmin()) return loginHtml();
   mergeRootGuardians(); mergeRootTeacherAccounts();
@@ -9315,11 +9393,13 @@ function adminHtml(){
     + '<button type="button" class="btn ghost small" data-act="logout">লগআউট</button></div>'
     + '<div class="status-line" id="syncStatusAdmin" data-sync-status style="justify-content:flex-start">'+statusHtml()+"</div></section>";
   html += adminShareCardHtml();
-  var secs = [["notices","নোটিশ"],["students","শিক্ষার্থী"],["teachers","শিক্ষক"],["attendance","হাজিরা"],["results","রেজাল্ট"],["fees","ফি"],["teachermsg","শিক্ষক বার্তা"],["routine","ক্লাস রুটিন"],["homework","হোমওয়ার্ক"],["exam","পরীক্ষা"],["teacheratt","শিক্ষক হাজিরা"],["cctv","CCTV"],["deletion","তথ্য মুছার অনুরোধ"],["guardians","শিক্ষার্থীগণ"],["admins","অ্যাডমিনগণ"],["settings","সেটিংস"],["guardianmsg","বার্তা"],["meetings","মিটিং"]];
+  html += adminStatsSummaryHtml();
+  var secs = [["stats","📊 পরিসংখ্যান"],["notices","নোটিশ"],["students","শিক্ষার্থী"],["teachers","শিক্ষক"],["attendance","হাজিরা"],["results","রেজাল্ট"],["fees","ফি"],["teachermsg","শিক্ষক বার্তা"],["routine","ক্লাস রুটিন"],["homework","হোমওয়ার্ক"],["exam","পরীক্ষা"],["teacheratt","শিক্ষক হাজিরা"],["cctv","CCTV"],["deletion","তথ্য মুছার অনুরোধ"],["guardians","শিক্ষার্থীগণ"],["admins","অ্যাডমিনগণ"],["settings","সেটিংস"],["guardianmsg","বার্তা"],["meetings","মিটিং"]];
   html += '<div class="admin-subnav">' + secs.map(function(x){
     return '<button type="button" class="'+(ui.adminSection===x[0]?"active":"")+'" data-act="admin-sec" data-sec="'+x[0]+'">'+x[1]+"</button>";
   }).join("") + "</div>";
-  if(ui.adminSection==="notices") html += adminNoticesHtml();
+  if(ui.adminSection==="stats") html += adminStatsHtml();
+  else if(ui.adminSection==="notices") html += adminNoticesHtml();
   else if(ui.adminSection==="students") html += adminStudentsHtml();
   else if(ui.adminSection==="teachers") html += adminTeachersHtml();
   else if(ui.adminSection==="teachermsg") html += adminTeacherMessagesHtml();
