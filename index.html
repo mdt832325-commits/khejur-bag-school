@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2055-regfix" />
+<meta name="app-version" content="20261227-2115-profilefix" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1762,13 +1762,13 @@ function syncChildData(){
    as the fallback when the SDK stalls — same pattern as the private
    node), then re-render the detail with only that child's records. */
 function loadChildData(studentId){
-  if(ui.childDataId===studentId && (ui.childData || ui.childDataLoading)) return;
+  if(String(ui.childDataId)===String(studentId) && (ui.childData || ui.childDataLoading)) return;
   ui.childDataId = studentId; ui.childData = null; ui.childDataLoading = true;
   var apply = function(val){
     if(ui.childDataId!==studentId) return;
     ui.childDataLoading = false;
     ui.childData = { results: (val && val.results) || [], fees: (val && val.fees) || [] };
-    if(ui.tab==="mychild") render();
+    if(ui.tab==="mychild" || ui.tab==="profile" || ui.tab==="students") render();
   };
   if(restMode && fbDbUrl){ restGet("childData/"+studentId).then(apply).catch(function(err){ if(err && String(err.message||"").indexOf("403")>=0) flagAuthRelogin(); apply(null); }); return; }
   if(fbRoot){
@@ -2407,10 +2407,36 @@ function normPhone(p){
   return s;
 }
 function isGuardian(){ return !!guardianPhone; }
-function isMyChild(st){ if(!st) return false; if(ui.myChildIds && ui.myChildIds.indexOf(st.id)>=0) return true; return !!guardianPhone && studentHasGuardianPhone(st, guardianPhone); }
+function isMyChild(st){
+  if(!st || !guardianPhone) return false;
+  /* IDs arrive in several shapes (object keys are always strings,
+     public records may carry a numeric id) — compare as strings or
+     the student's own record silently fails to match (27 Dec). */
+  if(Array.isArray(ui.myChildIds) && ui.myChildIds.some(function(id){ return String(id)===String(st.id); })) return true;
+  return studentHasGuardianPhone(st, guardianPhone);
+}
+/* The logged-in student's OWN records only — never the admin
+   all-students list. An admin (or teacher) session coexisting on the
+   same phone must not hide or hijack the student profile: the avatar
+   used to vanish when isAdmin() was true, and myChildren() would have
+   returned every student, so the profile opened the wrong record. */
+function ownStudentRecords(){
+  if(!guardianPhone || !Array.isArray(D.students)) return [];
+  var ids = {};
+  if(Array.isArray(ui.myChildIds)) ui.myChildIds.forEach(function(id){ if(id!==null && id!==undefined && id!=="") ids[String(id)] = true; });
+  return D.students.filter(function(s){
+    return !!ids[String(s.id)] || studentHasGuardianPhone(s, guardianPhone);
+  });
+}
 function myChildren(){
-  if(isAdmin()) return D.students.slice();
-  if(ui.myChildIds!==null && ui.myChildIds!==undefined) return D.students.filter(function(s){ return ui.myChildIds.indexOf(s.id)>=0; });
+  if(isAdmin() && !guardianPhone) return D.students.slice();
+  if(guardianPhone){
+    var own = ownStudentRecords();
+    /* Admin+student on one phone: admin list views keep the full
+       list; own-record views use ownStudentRecords() directly. */
+    if(isAdmin()) return D.students.slice();
+    return own;
+  }
   if(!fbRoot && !restMode) return D.students.filter(isMyChild);
   return [];
 }
@@ -6120,6 +6146,7 @@ function mainContentHtml(s){
   if(ui.tab==="home") html += homeHtml(s);
   else if(ui.tab==="students") html += studentsHtml();
   else if(ui.tab==="attendance") html += attendanceHtml();
+  else if(ui.tab==="profile") html += myProfileHtml();
   else if(ui.tab==="mychild") html += myChildHtml();
   else if(ui.tab==="guardianmsg") html += guardianMessagesTabHtml();
   else if(ui.tab==="teachers") html += teachersHtml(s);
@@ -6200,6 +6227,7 @@ function mastheadHtml(s){
       ["teacheratt","users","শিক্ষক হাজিরা"],
       ["lessons","grad","বিষয় সমাধান"],["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]
     ];
+    if(isGuardian()) items.splice(1, 0, ["profile","grad","আমার প্রোফাইল"]);
     menu = '<button type="button" class="menu-scrim" data-act="close-menu" aria-label="মেনু বন্ধ করুন"></button>'
       + '<div class="menu-panel" role="menu"><p class="menu-head">সব অপশন এক জায়গায়</p><div class="menu-grid">'
       + items.map(function(it){ return '<button type="button" data-act="goto" data-tab="'+it[0]+'">'+icon(it[1])+" "+it[2]+"</button>"; }).join("")
@@ -6237,6 +6265,9 @@ function mastheadHtml(s){
 var TABS = [["home","megaphone","নোটিশ"],["students","grad","শিক্ষার্থী"],["attendance","calcheck","হাজিরা"],["mychild","trophy","রেজাল্ট ও ফি"],["guardianmsg","chat","বার্তা"],["teachers","users","শিক্ষক"],["teachermsg","chat","শিক্ষক বার্তা"],["routine","calcheck","ক্লাস রুটিন"],["homework","grad","হোমওয়ার্ক"],["exam","trophy","পরীক্ষা"],["quiz","trophy","কুইজ প্রতিযোগিতা"],["dailyquiz","trophy","🎡 সাপ্তাহিক কুইজ"],["teacheratt","users","শিক্ষক হাজিরা"],["lessons","grad","বিষয় সমাধান"],["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]];
 function tabbarHtml(){
   var tabs = TABS.slice();
+  /* Backup route to the profile, right after নোটিশ — visible to every
+     logged-in student, admin session or not. */
+  if(isGuardian()) tabs.splice(1, 0, ["profile","grad","আমার প্রোফাইল"]);
   if(isAdmin()) tabs.push(["admin","lock","অ্যাডমিন"]);
   return '<nav class="tabs" aria-label="প্রধান মেনু"><div class="wrap tabs-in">'
     + tabs.map(function(t){
@@ -6486,8 +6517,11 @@ function studentDisplayId(st){
   return "KDS2-"+cls+roll+"-"+suf;
 }
 function myAvatarBtnHtml(){
-  if(!isGuardian() || isAdmin() || isTeacher()) return "";
-  var kids = myChildren();
+  /* Show whenever a student session exists — even if an admin/teacher
+     session also lives on this phone (the owner testing as a student
+     saw no icon at all before this fix). */
+  if(!isGuardian()) return "";
+  var kids = ownStudentRecords();
   var me = kids[0] || null;
   var inner = (me && safeImg(me.photo)) ? '<img src="'+safeImg(me.photo)+'" alt="আমার ছবি" />' : "🎓";
   return '<button type="button" class="my-avatar-btn" data-act="open-my-profile" aria-label="আমার প্রোফাইল" title="আমার প্রোফাইল">'+inner+'</button>';
@@ -6539,28 +6573,35 @@ function studentDetailHtml(st){
      node, fetched on demand; the full collections never reach a
      guardian device. Never from the public student list, and never
      as an all-students list. */
-  var canSeePrivate = isAdmin() || (ui.tab==="mychild" && isMyChild(st));
+  /* Own record = profile card on ANY tab (profile / রেজাল্ট ও ফি /
+     শিক্ষার্থী). Before, opening own record from the শিক্ষার্থী tab
+     hid the ID card entirely, so the profile looked missing. */
+  var canSeePrivate = isAdmin() || isMyChild(st);
   var childLoading = false;
   myRes = []; myFees = [];
   if(isAdmin()){
-    myRes = D.results.filter(function(r){ return r.studentId===st.id; });
-    myFees = D.fees.filter(function(f){ return f.studentId===st.id; });
-  } else if(ui.tab==="mychild"){
+    myRes = D.results.filter(function(r){ return String(r.studentId)===String(st.id); });
+    myFees = D.fees.filter(function(f){ return String(f.studentId)===String(st.id); });
+    if(isMyChild(st) && !myRes.length && !myFees.length && (fbRoot || restMode)){
+      if(ui.childData && String(ui.childDataId)===String(st.id)){ myRes = ui.childData.results || []; myFees = ui.childData.fees || []; }
+      else { childLoading = true; loadChildData(st.id); }
+    }
+  } else if(isMyChild(st)){
     if(fbRoot || restMode){
-      if(ui.childData && ui.childDataId===st.id){ myRes = ui.childData.results || []; myFees = ui.childData.fees || []; }
-      else childLoading = true;
+      if(ui.childData && String(ui.childDataId)===String(st.id)){ myRes = ui.childData.results || []; myFees = ui.childData.fees || []; }
+      else { childLoading = true; loadChildData(st.id); }
     } else {
       // Local mode: everything lives on this one device already.
-      myRes = D.results.filter(function(r){ return r.studentId===st.id; });
-      myFees = D.fees.filter(function(f){ return f.studentId===st.id; });
+      myRes = D.results.filter(function(r){ return String(r.studentId)===String(st.id); });
+      myFees = D.fees.filter(function(f){ return String(f.studentId)===String(st.id); });
     }
   }
   var present = myAtt.filter(function(a){ return a.status==="present"||a.status==="late"; }).length;
-  var html = '<button type="button" class="btn ghost small" data-act="'+(ui.tab==="mychild"?"mychild-back":"student-back")+'">'+icon("back","sm")+" তালিকায় ফিরুন</button>";
+  var html = '<button type="button" class="btn ghost small" data-act="'+(ui.tab==="profile"?"profile-back":ui.tab==="mychild"?"mychild-back":"student-back")+'">'+icon("back","sm")+(ui.tab==="profile"?" হোমে ফিরুন":" তালিকায় ফিরুন")+"</button>";
   html += '<div class="founder-card" style="margin-top:12px">'
     + (safeImg(st.photo)?'<img src="'+safeImg(st.photo)+'" alt="শিক্ষার্থীর ছবি" />':'<div class="avatar-fallback">'+icon("grad","lg")+"</div>")
     + '<div><span class="chip">'+esc(st.className)+'</span><h3>'+esc(st.name)+"</h3><p style='margin:2px 0 0'>রোল: "+esc(bnNum(Number(st.roll)||st.roll))+"</p></div></div>";
-  if(!isAdmin() && isMyChild(st)){
+  if(isMyChild(st)){
     html += '<section class="card" style="margin-top:12px"><h2 class="sec-title" style="font-size:15px">'+icon("camera")+' আমার প্রোফাইল ছবি</h2>'
       + '<p class="dim small" style="margin-top:0">নিজের ছবি দিয়ে প্রোফাইল সাজান। ছবি বেছে নিলেই সংরক্ষণ হয়ে যাবে।</p>'
       + '<div class="row-btns"><button type="button" class="btn ghost small" data-act="photo-pick" data-kind="myphoto">🖼️ গ্যালারি থেকে ছবি দিন</button>'
@@ -6593,6 +6634,42 @@ function studentDetailHtml(st){
   }
   html += "</div>";
   return html;
+}
+
+/* আমার প্রোফাইল tab — backup route to the top-corner avatar.
+   Resolves the logged-in student's own record directly (linked ids
+   in any shape, or phone match), so it works right after
+   registration and even when an admin session coexists. */
+function myProfileHtml(){
+  var html = '<h2 class="sec-title">'+icon("grad")+' আমার প্রোফাইল</h2>';
+  if(!isGuardian()){
+    return html + '<div class="card empty">প্রোফাইল দেখতে শিক্ষার্থী হিসেবে লগইন করুন।<br/><br/><button type="button" class="btn" data-act="goto" data-tab="mychild">শিক্ষার্থী লগইন করুন</button></div>';
+  }
+  if((ui.myChildIds===null || ui.myChildIds===undefined) && !ui.guardianIdsLoading) fetchMyChildIds();
+  var kids = ownStudentRecords();
+  if(!kids.length && ui.guardianIdsFetchedAt && ui._profileAutoLinkPhone!==guardianPhone){
+    ui._profileAutoLinkPhone = guardianPhone;
+    if(autoLinkMyChildrenByPhone(guardianPhone)) kids = ownStudentRecords();
+  }
+  if(!kids.length){
+    if(ui.guardianIdsLoading || !ui.guardianIdsFetchedAt)
+      return html + '<div class="card empty">আপনার প্রোফাইল লোড হচ্ছে… একটু অপেক্ষা করুন।</div>';
+    return html + '<div class="card empty">এই ফোন নম্বরের সঙ্গে এখনো কোনো শিক্ষার্থীর তথ্য যুক্ত হয়নি।<br/>নাম, শ্রেণী ও রোল দিয়ে নিজের তথ্য যুক্ত করুন — তারপর এখানেই আপনার প্রোফাইল দেখা যাবে।<br/><br/><button type="button" class="btn gold" data-act="open-self-link">🔍 আমার তথ্য খুঁজুন</button></div>';
+  }
+  var me = null;
+  if(ui.myChildId) me = kids.filter(function(x){ return String(x.id)===String(ui.myChildId); })[0] || null;
+  if(!me && kids.length===1) me = kids[0];
+  if(!me){
+    return html + '<p class="dim small">কার প্রোফাইল দেখবেন বেছে নিন:</p>' + kids.map(function(x){
+      return '<button type="button" class="person" data-act="profile-open" data-id="'+esc(x.id)+'">'
+        + (safeImg(x.photo)?'<img src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
+        + "<span><b>"+esc(x.name)+"</b><small>রোল: "+esc(bnNum(Number(x.roll)||x.roll))+" • শ্রেণী: "+esc(x.className)+"</small></span>"
+        + '<span class="chev">'+icon("chev")+"</span></button>";
+    }).join("");
+  }
+  ui.myChildId = me.id;
+  if((fbRoot || restMode) && String(ui.childDataId)!==String(me.id)) loadChildData(me.id);
+  return html + studentDetailHtml(me);
 }
 
 /* Guardian-only private view: pick the class, then find the child by
@@ -11065,13 +11142,23 @@ document.addEventListener("click", function(e){
     ui.menuOpen=false; render(); window.scrollTo(0,0);
   }
   else if(act==="open-my-profile"){
-      if(!isGuardian() || isAdmin() || isTeacher()){ render(); return; }
-      var _kids = myChildren();
-      ui.tab = "mychild";
+      if(!isGuardian()){ ui.tab = "mychild"; ui.menuOpen = false; render(); return; }
+      if((ui.myChildIds===null || ui.myChildIds===undefined) && !ui.guardianIdsLoading) fetchMyChildIds();
+      var _kids = ownStudentRecords();
+      ui.tab = "profile";
       ui.myChildId = _kids.length ? _kids[0].id : null;
       ui.menuOpen = false;
-      render();
+      render(); window.scrollTo(0,0);
     }
+  else if(act==="profile-open"){
+    var _pid = el.getAttribute("data-id");
+    var _me = ownStudentRecords().filter(function(x){ return String(x.id)===String(_pid); })[0];
+    if(!_me){ toast("এটা আপনার তথ্য নয় — শুধু নিজেরটাই খুলতে পারবেন"); return; }
+    ui.myChildId = _me.id; ui.tab = "profile";
+    if(fbRoot || restMode) loadChildData(_me.id);
+    render(); window.scrollTo(0,0);
+  }
+  else if(act==="profile-back"){ ui.tab = "home"; render(); window.scrollTo(0,0); }
   else if(act==="logo-tap"){
     var now=Date.now();
     if(now-logoTaps.firstAt>2500){ logoTaps={count:1,firstAt:now}; }
@@ -12258,7 +12345,9 @@ document.addEventListener("submit", function(e){
             guardianPhone=rPhone; clearAdminReveal(); try{ localStorage.setItem(GUARDIAN_SESSION_KEY, rPhone); }catch(err){}
             ui.myChildIds=[sd.id]; ui.guardianIdsFetchedAt=Date.now();
             try{ localStorage.setItem(GUARDIAN_CHILDREN_KEY, JSON.stringify(ui.myChildIds)); }catch(e){}
-            ui.tab="mychild"; ui.myChildId=null; ui.guardianMode="login"; ui.needsAuthRelogin=false;
+            /* Land straight on the new student's own profile card —
+               not a list they must tap through (27 Dec). */
+            ui.tab="profile"; ui.myChildId=sd.id; ui.guardianMode="login"; ui.needsAuthRelogin=false;
             pushSelfLinkToPrivate(sd.id, [rPhone], rPhone);
             try{ tagGuardianForPush(); }catch(e){}
             try{ scheduleCallGuardianPoll(); }catch(e){}
