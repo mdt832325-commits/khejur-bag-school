@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2205-approval" />
+<meta name="app-version" content="20261227-2215-adminnotify" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -730,6 +730,72 @@ function maybeNotifyNewUrgent(notices){
   saveKnownUrgent();
   if(!isAdmin()) fireNoticeNotification(fresh[0]);
 }
+
+/* ---- new-account alert for the admin (27 Dec) ----
+   A pending registration arriving through live sync (or already
+   waiting when the admin opens the app) pops a phone notification +
+   toast + sound + vibration on the ADMIN device, and the pending
+   count badges the page title and the admin sub-nav. This works
+   while the app is open / on open. A push to a CLOSED app needs a
+   server-side sender holding the OneSignal REST key (never in this
+   client); the admin device is tagged role=admin below so such a
+   sender can target only him. */
+var PENDING_SEEN_KEY="school-one-pending-seen";
+var knownPendingIds=null;
+function pendingStudents(){ return (D&&D.students||[]).filter(function(x){ return typeof studentApprovalStatus==="function" && studentApprovalStatus(x)==="pending"; }); }
+function updatePendingBadge(){
+  try{
+    var n=(typeof isAdmin==="function"&&isAdmin())?pendingStudents().length:0;
+    var base="স্কুল অ্যাপ — একটাই লাইভ";
+    document.title=n?("("+n+") ⏳ নতুন অ্যাকাউন্ট — "+base):base;
+  }catch(e){}
+}
+function tagAdminDeviceForPush(){
+  try{
+    if(typeof isAdmin==="function"&&isAdmin()&&OneSignalRef&&OneSignalRef.User&&typeof OneSignalRef.User.addTag==="function"){
+      OneSignalRef.User.addTag("role","admin");
+    }
+  }catch(e){}
+}
+function pendingAlertSound(){
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+    var ctx=pendingAlertSound._ctx||(pendingAlertSound._ctx=new AC());
+    if(ctx.state!=="running"){ try{ctx.resume();}catch(e){} }
+    if(ctx.state!=="running") return;
+    [988,1319].forEach(function(f,i){
+      var o=ctx.createOscillator(),g=ctx.createGain(),t0=ctx.currentTime+i*0.28;
+      o.type="sine";o.frequency.value=f;
+      g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(0.2,t0+0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001,t0+0.26);
+      o.connect(g);g.connect(ctx.destination);o.start(t0);o.stop(t0+0.3);
+    });
+  }catch(e){}
+}
+function maybeNotifyNewPending(){
+  updatePendingBadge(); tagAdminDeviceForPush();
+  if(typeof isAdmin!=="function"||!isAdmin()) return;
+  var pend=pendingStudents();
+  if(knownPendingIds===null){
+    try{ var raw=localStorage.getItem(PENDING_SEEN_KEY); knownPendingIds=raw?JSON.parse(raw):null; }catch(e){ knownPendingIds=null; }
+    if(!Array.isArray(knownPendingIds)) knownPendingIds=[];
+  }
+  var fresh=pend.filter(function(x){ return knownPendingIds.indexOf(String(x.id))<0; });
+  pend.forEach(function(x){ if(knownPendingIds.indexOf(String(x.id))<0) knownPendingIds.unshift(String(x.id)); });
+  try{ localStorage.setItem(PENDING_SEEN_KEY,JSON.stringify(knownPendingIds.slice(0,80))); }catch(e){}
+  if(!fresh.length) return;
+  var names=fresh.map(function(x){ return x.name||"নতুন শিক্ষার্থী"; }).join(", ");
+  var msg=names+" অ্যাকাউন্ট খুলেছে — অ্যাপ্রুভ করুন";
+  try{ toast("⏳ "+msg); }catch(e){}
+  try{ if(navigator.vibrate) navigator.vibrate([300,120,300]); }catch(e){}
+  pendingAlertSound();
+  if(notifySupported()&&Notification.permission==="granted"){
+    try{
+      var notif=new Notification("⏳ নতুন অ্যাকাউন্ট — অ্যাপ্রুভ করুন",{body:msg,icon:SCHOOL_LOGO,tag:"school-pending-"+fresh[0].id});
+      notif.onclick=function(){ try{window.focus();}catch(e){} ui.tab="admin"; holdOrRender(); try{notif.close();}catch(e){} };
+    }catch(e){}
+  }
+}
 function requestNotifyPermission(){
   if(!notifySupported()){ toast("এই ব্রাউজারে নোটিফিকেশন সুবিধা নেই"); render(); return; }
   var done = function(perm){
@@ -863,6 +929,7 @@ function initOneSignal(){
     if(swScope) initOpts.serviceWorkerParam = { scope: swScope };
     OneSignal.init(initOpts).then(function(){
       osState = "ready";
+      try{ tagAdminDeviceForPush(); }catch(e){}
       try{
         var sub = OneSignal.User && OneSignal.User.PushSubscription;
         if(sub){
@@ -1924,6 +1991,7 @@ function applyPublicSnapshot(val, fromRest){
       if(sp){ s.fatherName=sp.fatherName||""; s.motherName=sp.motherName||""; s.idNumber=sp.idNumber||""; } });
     D.teachers.forEach(function(t){ delete t.phone; if(keepPhones["t_"+t.id]) t.phone = keepPhones["t_"+t.id]; });
     maybeNotifyNewUrgent(D.notices);
+    maybeNotifyNewPending();
     
 /* Auto-update: if a newer app version is live, clear caches and reload
    once — students/guardians never need to understand cache. */
@@ -9965,14 +10033,17 @@ function adminHtml(){
   var me = currentAdmin();
   var html = '<section class="card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
     + '<span style="color:var(--accent)">'+icon("lock")+'</span><div style="flex:1;min-width:140px"><b>'+esc(me.name||"অ্যাডমিন")+'</b><div class="dim small">'+(me.isPrimary?"প্রধান অ্যাডমিন":"সহ-অ্যাডমিন")+" • "+esc(me.phone)+'</div></div>'
+    + ((typeof Notification!=="undefined" && Notification.permission!=="granted") ? '<button type="button" class="btn gold small" data-act="notify-enable">🔔 নতুন অ্যাকাউন্টের নোটিফিকেশন অন করুন</button>' : '')
     + '<button type="button" class="btn ghost small" data-act="logout">লগআউট</button></div>'
     + '<div class="status-line" id="syncStatusAdmin" data-sync-status style="justify-content:flex-start">'+statusHtml()+"</div></section>";
   html += adminShareCardHtml();
   html += adminStatsSummaryHtml();
   html += adminApprovalsHtml();
   var secs = [["stats","📊 পরিসংখ্যান"],["notices","নোটিশ"],["students","শিক্ষার্থী"],["teachers","শিক্ষক"],["attendance","হাজিরা"],["results","রেজাল্ট"],["fees","ফি"],["teachermsg","শিক্ষক বার্তা"],["routine","ক্লাস রুটিন"],["homework","হোমওয়ার্ক"],["exam","পরীক্ষা"],["teacheratt","শিক্ষক হাজিরা"],["cctv","CCTV"],["deletion","তথ্য মুছার অনুরোধ"],["guardians","শিক্ষার্থীগণ"],["admins","অ্যাডমিনগণ"],["settings","সেটিংস"],["guardianmsg","বার্তা"],["meetings","মিটিং"]];
+  var pendCount = pendingStudents().length;
   html += '<div class="admin-subnav">' + secs.map(function(x){
-    return '<button type="button" class="'+(ui.adminSection===x[0]?"active":"")+'" data-act="admin-sec" data-sec="'+x[0]+'">'+x[1]+"</button>";
+    var badge = (x[0]==="stats" && pendCount) ? ' <span class="pill gold">⏳ '+bnNum(pendCount)+'</span>' : "";
+    return '<button type="button" class="'+(ui.adminSection===x[0]?"active":"")+'" data-act="admin-sec" data-sec="'+x[0]+'">'+x[1]+badge+"</button>";
   }).join("") + "</div>";
   if(ui.adminSection==="stats") html += adminStatsHtml();
   else if(ui.adminSection==="notices") html += adminNoticesHtml();
