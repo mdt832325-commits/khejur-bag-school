@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2110-profile" />
+<meta name="app-version" content="20261227-2055-regfix" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -7611,6 +7611,19 @@ function studentRegisterFindDuplicateRoll(className, roll){
   });
   return hit;
 }
+function isPermDeniedErr(err){
+  var s = String((err && (err.code || err.message)) || err || "");
+  return /PERMISSION_DENIED|permission-denied|Permission denied|REST 401|REST 403|http 401|http 403/i.test(s);
+}
+function studentRegCheckErrMsg(err){
+  /* Rules v3 lock guardians/<phone> + guardianChildren/<phone> to the
+     signed-in owner of that phone. A permission-denied here is NOT a
+     network problem — say so plainly instead of sending the student
+     to check their internet forever. */
+  return isPermDeniedErr(err)
+    ? "সার্ভার এই রেজিস্ট্রেশন যাচাই করতে দিচ্ছে না (লগইন/অনুমতির সমস্যা) — আবার চেষ্টা করুন, না হলে অ্যাডমিনকে জানান"
+    : "নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন";
+}
 function studentRegisterPhoneLinked(phone, cb){
   /* True when this phone already has a guardian account, or is already
      linked to a student (guardianChildren map). Public student records
@@ -12215,11 +12228,14 @@ document.addEventListener("submit", function(e){
     if(rErr){ toast(rErr); return; }
     var rDup=studentRegisterFindDuplicateRoll(rClass, rRoll);
     if(rDup){ toast("এই শ্রেণীতে রোল "+bnNum(Number(bnToEnDigits(String(rRoll).trim()))||rRoll)+" ইতিমধ্যে আছে ("+rDup.name+") — রোল আবার দেখে দিন"); return; }
-    studentRegisterPhoneLinked(rPhone, function(linked, linkErr){
-      if(linkErr){ toast("নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
-      if(linked){ toast("এই ফোন নম্বরে অ্যাকাউন্ট আছেই — লগইন করুন"); ui.guardianMode="login"; render(); return; }
-      var regDone=false;
-      hashPw(rPhone, rPw).then(function(h){
+    /* ORDER MATTERS (rules v3): guardians/<phone> and
+       guardianChildren/<phone> are readable ONLY by the signed-in
+       owner of that phone, so the duplicate-phone check must run
+       AFTER Firebase Auth signup/sign-in for this phone — checking
+       before Auth always got PERMISSION_DENIED and was misreported
+       as a network failure. Auth first, then check, then register. */
+    var regDone=false;
+    hashPw(rPhone, rPw).then(function(h){
         var finishRegister=function(authUid){
           if(regDone) return; regDone=true;
           /* Student record — EXACTLY the admin add-student shape. */
@@ -12251,38 +12267,33 @@ document.addEventListener("submit", function(e){
             pushRegisteredStudent(sd).then(function(ok){ toast(ok ? "রেজিস্ট্রেশন হয়েছে — স্বাগতম, "+rName : "রেজিস্ট্রেশন এই ফোনে হয়েছে, কিন্তু সার্ভারে পাঠানো যায়নি — ইন্টারনেট দেখে অ্যাডমিনকে জানান"); });
           });
         };
-        if(!authAvailable){
-          loadGuardianAccount(rPhone, function(acc, accErr){
-            if(accErr){ authSignOut(); toast("নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
-            if(acc){ toast("এই ফোন নম্বরে অ্যাকাউন্ট আছেই — লগইন করুন"); ui.guardianMode="login"; render(); return; }
-            finishRegister(null);
+        var checkThenRegister=function(authUid){
+          /* Runs signed-in as this phone (or local-only), so the
+             locked own-phone reads are allowed by rules v3. */
+          studentRegisterPhoneLinked(rPhone, function(linked, linkErr){
+            if(linkErr){ authSignOut(); toast(studentRegCheckErrMsg(linkErr)); return; }
+            if(linked){ authSignOut(); toast("এই ফোন নম্বরে অ্যাকাউন্ট আছেই — লগইন করুন"); ui.guardianMode="login"; render(); return; }
+            finishRegister(authUid);
           });
-          return;
-        }
+        };
+        if(!authAvailable){ checkThenRegister(null); return; }
         authSignUpAttempt(rPhone, rPw, function(res){
-          if(res && res.ok){
-            loadGuardianAccount(rPhone, function(acc, accErr){
-              if(accErr){ authSignOut(); toast("নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
-              if(acc && acc.pwHash && acc.pwHash!==h){
-                /* This phone already has an account with a different
-                   password — do not overwrite it. */
-                authSignOut();
-                toast("এই ফোন নম্বরে অ্যাকাউন্ট আছেই — লগইন করুন");
-                ui.guardianMode="login"; render(); return;
-              }
-              finishRegister(res.uid);
-            });
-            return;
+          if(res && res.ok){ checkThenRegister(res.uid); return; }
+          var code=(res && res.code) ? String(res.code) : "";
+          if(code==="auth/invalid-credential" || code==="auth/wrong-password" || code==="auth/email-already-in-use"){
+            /* Auth account exists but the password did not match. */
+            toast("এই ফোন নম্বরে অ্যাকাউন্ট আছেই — সঠিক পাসওয়ার্ড দিয়ে লগইন করুন");
+            ui.guardianMode="login"; render(); return;
           }
-          /* Auth unavailable / not enabled: fall back to hash-only signup. */
-          loadGuardianAccount(rPhone, function(acc, accErr){
-            if(accErr){ authSignOut(); toast("নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
-            if(acc){ toast("এই ফোন নম্বরে অ্যাকাউন্ট আছেই — লগইন করুন"); ui.guardianMode="login"; render(); return; }
-            finishRegister(null);
-          });
+          if(code==="auth/network-request-failed" || code==="auth/too-many-requests"){
+            toast("নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return;
+          }
+          /* Auth unavailable / not enabled: hash-only fallback. Under
+             rules v3 the check then gets PERMISSION_DENIED and
+             checkThenRegister reports it plainly (not as network). */
+          checkThenRegister(null);
         });
       });
-    });
   }
   else if(kind==="guardian-forgot"){
     var fph=normPhone(v("phone")), fem=String(v("email")||"").trim().toLowerCase();
