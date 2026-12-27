@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2230-statusautofill" />
+<meta name="app-version" content="20261227-2245-teachersignup" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -2992,17 +2992,37 @@ function saveTeacherAccount(acc, cb){
 function loadTeacherProfile(phone, cb){
   var ph = normPhone(phone);
   /* Once-guard, same as loadTeacherAccount: SDK + 4s REST fallback
-     must not both fire (login/signup would run twice). */
+     must not both fire (login/signup would run twice).
+     cb(prof, null) = confirmed answer (prof null = this phone is NOT
+     in the admin-added teacher list); cb(null, err) = could not check.
+     The distinction matters: a denied/failed read must never be
+     reported as "no teacher profile" (or as a network problem). */
   var done = false;
-  function once(v){ if(done) return; done = true; if(cb) cb(v); }
+  function once(v, err){ if(done) return; done = true; if(cb) cb(v||null, err||null); }
   if(!fbRoot && !restMode && !fbDbUrl){ var lt = findTeacherByPhoneLocal(ph); once(lt ? { phone:ph, teacherId:lt.id, name:lt.name, classTaken:lt.classTaken||"", classes:teacherClassesOf(lt), subjects:teacherSubjectsOf(lt) } : null); return; }
-  if(restMode && fbDbUrl){ restGet("teacherProfiles/"+ph).then(function(v){ once(v||null); }).catch(function(){ once(null); }); return; }
+  if(restMode && fbDbUrl){ restGet("teacherProfiles/"+ph).then(function(v){ once(v||null); }).catch(function(e){ once(null, e); }); return; }
   if(fbRoot){
-    fbRoot.child("teacherProfiles").child(ph).once("value").then(function(snap){ once(snap.val()||null); }).catch(function(){ once(null); });
-    setTimeout(function(){ if(fbDbUrl){ restGet("teacherProfiles/"+ph).then(function(v){ if(v) once(v); }).catch(function(){}); } }, 4000);
+    var timer=setTimeout(function(){
+      if(fbDbUrl){ restGet("teacherProfiles/"+ph).then(function(v){ once(v||null); }).catch(function(e){ once(null, e); }); }
+      else once(null, new Error("offline"));
+    }, 6000);
+    fbRoot.child("teacherProfiles").child(ph).once("value").then(function(snap){ clearTimeout(timer); once(snap.val()||null); }).catch(function(e){
+      clearTimeout(timer);
+      if(fbDbUrl){ restGet("teacherProfiles/"+ph).then(function(v){ once(v||null); }).catch(function(e2){ once(null, e2); }); }
+      else once(null, e);
+    });
     return;
   }
-  once(null);
+  once(null, new Error("offline"));
+}
+function teacherCheckErrMsg(err){
+  /* Rules v3 lock teacherAccounts/<phone> to the signed-in owner of
+     that phone; teacherProfiles/<phone> is public-read. A
+     permission-denied here is NOT a network problem — say so plainly
+     instead of sending the teacher to check their internet forever. */
+  return isPermDeniedErr(err)
+    ? "সার্ভার এই যাচাই করতে দিচ্ছে না (লগইন/অনুমতির সমস্যা) — আবার চেষ্টা করুন, না হলে অ্যাডমিনকে জানান"
+    : "নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন";
 }
 function syncTeacherProfiles(){
   if(!D || !isAdmin() || !privLoaded) return;
@@ -13412,19 +13432,43 @@ document.addEventListener("submit", function(e){
   else if(kind==="teacher-login"){
     var tph=normPhone(v("username")||v("phone")), tpw=v("password");
     if(!tph || !tpw){ toast("ফোন নম্বর ও পাসওয়ার্ড দিন"); return; }
-    loadTeacherAccount(tph, function(acc){
-      if(!acc){ toast("এই ফোন নম্বরে কোনো শিক্ষক অ্যাকাউন্ট পাওয়া যায়নি — আগে সাইন আপ করুন, আর অ্যাডমিন আপনার প্রোফাইলে এই ফোন নম্বর দিয়েছেন কিনা দেখুন"); return; }
-      hashPw(tph, tpw).then(function(h){
-        if(h!==acc.pwHash){ toast("পাসওয়ার্ড মিলছে না। আবার চেষ্টা করুন।"); return; }
-        loadTeacherProfile(tph, function(prof){
-          var t = prof ? { id:prof.teacherId, name:prof.name, phone:tph, classTaken:prof.classTaken, classes:prof.classes, subjects:prof.subjects } : ((D.teachers||[]).filter(function(x){ return x.id===acc.teacherId; })[0] || { id:acc.teacherId||"", name:"শিক্ষক", phone:tph });
-          setTeacherSession(t, tph);
-          teacherAuthSignIn(tph, tpw);
-          ui.entryMode=null; ui.tab="routine";
-          fetchTeacherPrivateData(function(){ render(); });
-          render(); toast("শিক্ষক লগইন হয়েছে — স্বাগতম, "+t.name);
+    /* ORDER MATTERS (rules v3): teacherAccounts/<phone> is readable
+       ONLY by the signed-in owner of that phone, so reading it before
+       Firebase Auth sign-in always got PERMISSION_DENIED. Auth first,
+       then the account/profile checks. */
+    var finishTeacherLogin=function(acc){
+      loadTeacherProfile(tph, function(prof, profErr){
+        if(profErr){ authSignOut(); toast(teacherCheckErrMsg(profErr)); return; }
+        var t = prof ? { id:prof.teacherId, name:prof.name, phone:tph, classTaken:prof.classTaken, classes:prof.classes, subjects:prof.subjects } : ((D.teachers||[]).filter(function(x){ return x.id===acc.teacherId; })[0] || { id:acc.teacherId||"", name:"শিক্ষক", phone:tph });
+        setTeacherSession(t, tph);
+        registerTeacherUid();
+        ui.entryMode=null; ui.tab="routine";
+        fetchTeacherPrivateData(function(){ render(); });
+        render(); toast("শিক্ষক লগইন হয়েছে — স্বাগতম, "+t.name);
+      });
+    };
+    var checkTeacherLogin=function(){
+      loadTeacherAccount(tph, function(acc, accErr){
+        if(accErr){ authSignOut(); toast(teacherCheckErrMsg(accErr)); return; }
+        if(!acc){ authSignOut(); toast("এই ফোন নম্বরে কোনো শিক্ষক অ্যাকাউন্ট পাওয়া যায়নি — আগে সাইন আপ করুন, আর অ্যাডমিন আপনার প্রোফাইলে এই ফোন নম্বর দিয়েছেন কিনা দেখুন"); ui.teacherMode="signup"; render(); return; }
+        hashPw(tph, tpw).then(function(h){
+          if(h!==acc.pwHash){ authSignOut(); toast("পাসওয়ার্ড মিলছে না। আবার চেষ্টা করুন। অ্যাডমিন পাসওয়ার্ড রিসেট করে থাকলে অ্যাডমিনকে জানান।"); return; }
+          finishTeacherLogin(acc);
         });
       });
+    };
+    if(!fbRoot && !restMode && !fbDbUrl){ checkTeacherLogin(); return; }
+    if(!authAvailable){ toast("সার্ভার এই যাচাই করতে দিচ্ছে না (লগইন/অনুমতির সমস্যা) — আবার চেষ্টা করুন, না হলে অ্যাডমিনকে জানান"); return; }
+    authSignInAttempt(tph, tpw, function(res){
+      if(res && res.ok){ checkTeacherLogin(); return; }
+      var code=(res && res.code) ? String(res.code) : "";
+      if(code==="auth/network-request-failed" || code==="auth/too-many-requests"){
+        toast("নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return;
+      }
+      if(code==="auth/operation-not-allowed" || code==="auth/admin-restricted-operation" || code==="auth-unavailable"){
+        toast("সার্ভার এই যাচাই করতে দিচ্ছে না (লগইন/অনুমতির সমস্যা) — আবার চেষ্টা করুন, না হলে অ্যাডমিনকে জানান"); return;
+      }
+      toast("ফোন নম্বর বা পাসওয়ার্ড মিলছে না — সাইন আপ না করে থাকলে আগে সাইন আপ করুন");
     });
   }
   else if(kind==="teacher-signup"){
@@ -13432,22 +13476,61 @@ document.addEventListener("submit", function(e){
     if(sph2.length<11){ toast("সঠিক ফোন নম্বর দিন (১১ সংখ্যার)"); return; }
     if(!spw3 || spw3.length<4){ toast("পাসওয়ার্ড অন্তত ৪ অক্ষরের দিন"); return; }
     if(spw3!==spw4){ toast("দুইবারের পাসওয়ার্ড মিলছে না"); return; }
-    loadTeacherAccount(sph2, function(acc2, accErr2){
-      if(accErr2){ toast("নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
-      if(acc2){ toast("এই ফোন নম্বরে শিক্ষক অ্যাকাউন্ট আছেই — লগইন করুন"); ui.teacherMode="login"; render(); return; }
-      loadTeacherProfile(sph2, function(prof2){
-        if(!prof2){ toast("এই নম্বরে কোনো শিক্ষক প্রোফাইল নেই — অ্যাডমিনকে শিক্ষক যোগ করতে বলুন"); return; }
-        hashPw(sph2, spw3).then(function(h2){
+    /* ORDER MATTERS (rules v3): teacherAccounts/<phone> is readable
+       and create-writable ONLY by the signed-in owner of that phone,
+       so checking it before Firebase Auth signup/sign-in always got
+       PERMISSION_DENIED and was misreported as a network failure.
+       Auth create/login first, then verify the phone against the
+       admin-added teacherProfiles/<phone>, then create the account
+       and link teacherUids/<uid>. */
+    hashPw(sph2, spw3).then(function(h2){
+      var finishTeacherSignup=function(prof2){
+        setTeacherSession({ id:prof2.teacherId, name:prof2.name, phone:sph2, classTaken:prof2.classTaken, classes:prof2.classes, subjects:prof2.subjects }, sph2);
+        registerTeacherUid();
+        ui.entryMode=null; ui.tab="routine"; ui.teacherMode="login";
+        fetchTeacherPrivateData(function(){ render(); });
+        render(); toast("শিক্ষক অ্যাকাউন্ট তৈরি হয়েছে — স্বাগতম, "+prof2.name);
+      };
+      var verifyProfileThenCreate=function(existingAcc){
+        loadTeacherProfile(sph2, function(prof2, profErr2){
+          if(profErr2){ authSignOut(); toast(teacherCheckErrMsg(profErr2)); return; }
+          if(!prof2){ authSignOut(); toast("এই ফোন নম্বর শিক্ষক তালিকায় নেই — অ্যাডমিনকে এই নম্বর দিয়ে শিক্ষক যোগ করতে বলুন, তারপর আবার সাইন আপ করুন"); return; }
+          if(existingAcc){ finishTeacherSignup(prof2); return; }
           var na2={ phone:sph2, pwHash:h2, teacherId:prof2.teacherId, createdAt:new Date().toISOString() };
           saveTeacherAccount(na2, function(saveOk2){
-            if(!saveOk2){ toast("অ্যাকাউন্ট সংরক্ষণ হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
-            setTeacherSession({ id:prof2.teacherId, name:prof2.name, phone:sph2, classTaken:prof2.classTaken, classes:prof2.classes, subjects:prof2.subjects }, sph2);
-            teacherAuthSignIn(sph2, spw3);
-            ui.entryMode=null; ui.tab="routine"; ui.teacherMode="login";
-            fetchTeacherPrivateData(function(){ render(); });
-            render(); toast("শিক্ষক অ্যাকাউন্ট তৈরি হয়েছে — স্বাগতম, "+prof2.name);
+            if(!saveOk2){ authSignOut(); toast("অ্যাকাউন্ট সংরক্ষণ হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
+            finishTeacherSignup(prof2);
           });
         });
+      };
+      var checkThenSignup=function(){
+        /* Runs signed-in as this phone (or local-only), so the locked
+           own-phone read is allowed by rules v3. */
+        loadTeacherAccount(sph2, function(acc2, accErr2){
+          if(accErr2){ authSignOut(); toast(teacherCheckErrMsg(accErr2)); return; }
+          if(acc2 && acc2.pwHash!==h2){
+            authSignOut();
+            toast("এই ফোন নম্বরে শিক্ষক অ্যাকাউন্ট আছেই — সঠিক পাসওয়ার্ড দিয়ে লগইন করুন");
+            ui.teacherMode="login"; render(); return;
+          }
+          /* acc2 with matching hash = account already created (e.g. an
+             earlier attempt) — link it and log straight in. */
+          verifyProfileThenCreate(acc2||null);
+        });
+      };
+      if(!fbRoot && !restMode && !fbDbUrl){ checkThenSignup(); return; }
+      if(!authAvailable){ toast("সার্ভার এই যাচাই করতে দিচ্ছে না (লগইন/অনুমতির সমস্যা) — আবার চেষ্টা করুন, না হলে অ্যাডমিনকে জানান"); return; }
+      authSignUpAttempt(sph2, spw3, function(res){
+        if(res && res.ok){ checkThenSignup(); return; }
+        var code=(res && res.code) ? String(res.code) : "";
+        if(code==="auth/invalid-credential" || code==="auth/wrong-password" || code==="auth/email-already-in-use"){
+          toast("এই ফোন নম্বরে অ্যাকাউন্ট আছেই — সঠিক পাসওয়ার্ড দিয়ে লগইন করুন");
+          ui.teacherMode="login"; render(); return;
+        }
+        if(code==="auth/network-request-failed" || code==="auth/too-many-requests"){
+          toast("নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return;
+        }
+        toast("সার্ভার এই যাচাই করতে দিচ্ছে না (লগইন/অনুমতির সমস্যা) — আবার চেষ্টা করুন, না হলে অ্যাডমিনকে জানান");
       });
     });
   }
@@ -13456,7 +13539,7 @@ document.addEventListener("submit", function(e){
     var rph2=normPhone(v("phone")), rpw2=v("password");
     if(!rph2 || !rpw2 || rpw2.length<4){ toast("ফোন নম্বর আর নতুন পাসওয়ার্ড (অন্তত ৪ অক্ষর) দিন"); return; }
     loadTeacherAccount(rph2, function(acc3, accErr3){
-      if(accErr3){ toast("নেটওয়ার্ক সমস্যায় যাচাই করা যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
+      if(accErr3){ toast(teacherCheckErrMsg(accErr3)); return; }
       if(!acc3){ toast("এই ফোন নম্বরে কোনো শিক্ষক অ্যাকাউন্ট পাওয়া যায়নি — শিক্ষককে আগে সাইন আপ করতে বলুন"); return; }
       hashPw(rph2, rpw2).then(function(h3){
         var oldHash3=acc3.pwHash; acc3.pwHash=h3;
