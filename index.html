@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2245-teachersignup" />
+<meta name="app-version" content="20261227-2315-cameraspeed" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -39,7 +39,7 @@ html.dark{
   --danger:#f87171; --ok:#38bdf8; --shadow:0 8px 24px rgba(0,0,0,.5);
 }
 *{box-sizing:border-box}
-html,body{margin:0;padding:0}
+html,body{margin:0;padding:0}html{overflow-y:auto;-webkit-overflow-scrolling:touch}body{min-height:100dvh;overflow-x:hidden;touch-action:pan-y}
 body{font-family:"Noto Sans Bengali",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);font-size:16px;line-height:1.55}
 button{font:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 input,select,textarea{font:inherit;color:var(--text)}
@@ -267,7 +267,7 @@ body.show-fixed-banner main{padding-bottom:92px}
 body.show-fixed-banner.has-ticker main{padding-bottom:130px}
 body.show-fixed-banner .toast{bottom:120px}
 body.show-fixed-banner.has-ticker .toast{bottom:158px}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:56px;z-index:95;background:#1e3a8a;color:#fff;padding:10px 18px;border-radius:999px;font-size:14px;font-weight:600;box-shadow:var(--shadow);max-width:92vw;text-align:center}
+.toast{pointer-events:none;position:fixed;left:50%;transform:translateX(-50%);bottom:56px;z-index:95;background:#1e3a8a;color:#fff;padding:10px 18px;border-radius:999px;font-size:14px;font-weight:600;box-shadow:var(--shadow);max-width:92vw;text-align:center}
 
 /* notification permission popup */
 .notify-scrim{position:fixed;inset:0;z-index:85;background:rgba(15,32,64,.55);display:flex;align-items:center;justify-content:center;padding:18px}
@@ -381,7 +381,7 @@ html.dark .pill.gold{background:#422006;color:#fcd34d;border-color:#78350f}
 html.dark .role-admin{background:#1a2947!important;border-color:#334155!important}
 
 /* ---- entry hero: full-bleed gradient banner, big logo tile ---- */
-.entry-hero{margin:-18px -16px 0;padding:44px 20px 30px;text-align:center;color:#fff;background:linear-gradient(150deg,#172554 0%,#1e3a8a 100%);border-radius:0 0 36px 36px;position:relative;overflow:hidden;box-shadow:0 14px 34px rgba(15,23,42,.35)}
+.entry-hero{margin:-18px -16px 0;padding:26px 20px 22px;text-align:center;color:#fff;background:linear-gradient(150deg,#172554 0%,#1e3a8a 100%);border-radius:0 0 36px 36px;position:relative;overflow:hidden;box-shadow:0 14px 34px rgba(15,23,42,.35)}
 .entry-hero::before{content:"";position:absolute;width:220px;height:220px;border-radius:50%;background:rgba(255,255,255,.05);top:-90px;right:-60px}
 .entry-hero::after{content:"";position:absolute;width:150px;height:150px;border-radius:50%;border:22px solid rgba(255,255,255,.06);bottom:-70px;left:-40px}
 .entry-hero>*{position:relative;z-index:1}
@@ -1332,9 +1332,35 @@ function persistLocalSoon(){
    sync snapshot carries nothing new — or is just the echo of this
    device's own save — so the UI is not rebuilt for no reason. */
 function stableSig(o){
-  if(o===null || typeof o!=="object") return JSON.stringify(o)||"";
-  if(Array.isArray(o)) return "["+o.map(stableSig).join(",")+"]";
-  return "{"+Object.keys(o).sort().map(function(k){ return JSON.stringify(k)+":"+stableSig(o[k]); }).join(",")+"}";
+  /* Fast streaming hash (27 Dec speed fix): the old version built one
+     giant string of the whole dataset — photos included — on every
+     sync snapshot, which made the app crawl on low-end phones. This
+     walks the same sorted-key order but only folds values into a
+     53-bit hash, allocating almost nothing. */
+  var h1=0xdeadbeef, h2=0x41c6ce57;
+  function mix(str){
+    for(var i=0;i<str.length;i++){
+      var c=str.charCodeAt(i);
+      h1=Math.imul(h1^c,2654435761); h2=Math.imul(h2^c,1597334677);
+    }
+  }
+  function walk(v){
+    if(v===null||v===undefined){ mix("n;"); return; }
+    var t=typeof v;
+    if(t==="string"){ mix("s"+v.length+":");
+      if(v.length>4096){ mix(v.slice(0,1024)); mix(v.slice((v.length>>1)-512,(v.length>>1)+512)); mix(v.slice(-1024)); }
+      else mix(v);
+      mix(";"); return; }
+    if(t==="number"||t==="boolean"){ mix(t[0]+v+";"); return; }
+    if(Array.isArray(v)){ mix("["); for(var i=0;i<v.length;i++) walk(v[i]); mix("]"); return; }
+    var ks=Object.keys(v).sort(); mix("{");
+    for(var j=0;j<ks.length;j++){ mix(ks[j]); mix(":"); walk(v[ks[j]]); }
+    mix("}");
+  }
+  walk(o);
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+  h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return (h2>>>0).toString(16)+"-"+(h1>>>0).toString(16);
 }
 /* Renders triggered by background sync. If the user is mid-tap, the
    render is held until the tap finishes: rebuilding the DOM between
@@ -1342,7 +1368,7 @@ function stableSig(o){
    tap — the "tap several times to change tab" bug. User-initiated
    renders never come through here and always run immediately. */
 function renderFromSync(){
-  if(pointerDown || typingActive || photoPickOpen || ui.meetingView){ syncRenderPending = true; return; }
+  if(pointerDown || typingActive || photoPickOpen || ui.meetingView || ui.sheet==="camera"){ syncRenderPending = true; return; }
   /* Throttle: at most one sync rebuild per 500 ms. A rebuild that arrives
      too soon is queued once (never stacked) and runs when the window opens.
      The fingerprint check itself lives in applyPublicSnapshot() (sig vs
@@ -1360,7 +1386,7 @@ function renderFromSync(){
            the user is interacting with (e.g. the file input the native
            gallery is bound to). Stay pending; the flush runs it once
            the hold clears. */
-        if(pointerDown || typingActive || photoPickOpen || ui.meetingView){ syncRenderPending = true; return; }
+        if(pointerDown || typingActive || photoPickOpen || ui.meetingView || ui.sheet==="camera"){ syncRenderPending = true; return; }
         lastSyncRenderAt = Date.now(); render();
       }, 500 - (now - lastSyncRenderAt));
     }
@@ -1375,13 +1401,13 @@ function flushSyncRender(){
      stay pending — the focusout flush below runs it once typing ends.
      Same for a live meeting view: flushing here would rebuild the DOM
      and drop the Jitsi iframe mid-meeting. */
-  if(pointerDown || typingActive || photoPickOpen || ui.meetingView) return;
+  if(pointerDown || typingActive || photoPickOpen || ui.meetingView || ui.sheet==="camera") return;
   syncRenderPending = false;
   lastSyncRenderAt = Date.now();
   if(window.requestAnimationFrame) requestAnimationFrame(function(){
     /* Same re-check as the timer callback above: a hold may have
        started between flushSyncRender() and this frame. */
-    if(pointerDown || typingActive || photoPickOpen || ui.meetingView){ syncRenderPending = true; return; }
+    if(pointerDown || typingActive || photoPickOpen || ui.meetingView || ui.sheet==="camera"){ syncRenderPending = true; return; }
     render();
   });
   else render();
@@ -1396,7 +1422,7 @@ function flushSyncRender(){
    User-action renders (button taps, form submits, logins) never come
    through here — they run immediately, as before. */
 function holdOrRender(){
-  if(pointerDown || typingActive || photoPickOpen || ui.meetingView){ syncRenderPending = true; return; }
+  if(pointerDown || typingActive || photoPickOpen || ui.meetingView || ui.sheet==="camera"){ syncRenderPending = true; return; }
   render();
 }
 /* ---- Refresh button: spinner + timeout (see the "refresh" click
@@ -6425,6 +6451,8 @@ function render(){
   restoreTeacherSession();
   if(ui.forceEntry || (!isGuardian() && !isAdmin() && !isTeacher())){
     ui.forceEntry = false;
+    ui.menuOpen = false;
+    document.body.style.overflow = "";
     document.body.classList.toggle("has-ticker", false);
     var tkGate = document.getElementById("ticker"); if(tkGate) tkGate.hidden = true;
     adSlotsStash();
@@ -8360,7 +8388,7 @@ function cameraSheetHtml(){
   var body = '<div class="sheet-scrim" data-act="sheet-scrim"><div class="sheet" role="dialog" aria-label="ক্যামেরা">'
     + '<h2>📷 ক্যামেরা<button type="button" class="close-x" data-act="camera-cancel" aria-label="বন্ধ করুন">'+icon("x","sm")+"</button></h2>"
     + '<p class="dim small" style="margin:0 0 10px">ছবিটা ক্যামেরায় দেখে "ছবি তুলুন" চাপুন — তোলা ছবিটা সরাসরি এখানে বসে যাবে।</p>'
-    + '<video id="cameraVideo" autoplay playsinline muted style="width:100%;border-radius:12px;background:#000;min-height:200px"></video>'
+    + '<video id="cameraVideo" autoplay playsinline muted disablepictureinpicture controlslist="nodownload nofullscreen noremoteplayback" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px;background:#000;min-height:200px"></video>'
     + '<p class="dim small" id="cameraStatus" style="margin:8px 0 0">ক্যামেরা চালু হচ্ছে…</p>'
     + '<div class="row-btns" style="margin-top:10px"><button type="button" class="btn gold" data-act="camera-capture">📸 ছবি তুলুন</button>'
     + '<button type="button" class="btn gold" id="cameraRetryBtn" data-act="camera-retry" style="display:none">আবার চেষ্টা করুন</button>'
@@ -8370,7 +8398,19 @@ function cameraSheetHtml(){
 }
 function attachCameraVideo(){
   var v=document.getElementById("cameraVideo");
-  if(v && cameraStream){ try{ v.srcObject=cameraStream; v.play().catch(function(){}); }catch(e){} }
+  if(!v || !cameraStream) return;
+  try{
+    /* WebView needs the PROPERTIES set, not just attributes — without
+       muted=true as a property, play() is rejected and Android shows
+       the big native play-button overlay instead of the preview. */
+    v.muted=true; v.autoplay=true; v.playsInline=true;
+    v.removeAttribute("controls");
+    if(v.srcObject!==cameraStream) v.srcObject=cameraStream;
+    var tryPlay=function(){ try{ var p=v.play(); if(p&&p.catch) p.catch(function(){}); }catch(e){} };
+    v.onloadedmetadata=tryPlay; v.oncanplay=tryPlay;
+    v.onplaying=function(){ var st=document.getElementById("cameraStatus"); if(st) st.textContent="ক্যামেরা চালু আছে — ছবি তুলুন"; };
+    tryPlay();
+  }catch(e){}
 }
 function stopCameraStream(){
   if(cameraStream){ try{ cameraStream.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} }); }catch(e){} cameraStream=null; }
@@ -8413,7 +8453,7 @@ function startCameraStream(){
     toast("ক্যামেরার অনুমতি দেওয়া হয়নি — আবার চেষ্টা করুন");
   }
   try{
-    navigator.mediaDevices.getUserMedia({ video:{ facingMode:"environment" }, audio:false }).then(onCamOk).catch(function(){
+    navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ideal:"environment"}, width:{ideal:640}, height:{ideal:480} }, audio:false }).then(onCamOk).catch(function(){
       try{ navigator.mediaDevices.getUserMedia({ video:true, audio:false }).then(onCamOk).catch(onCamFail); }catch(e){ onCamFail(); }
     });
   }catch(e){ onCamFail(); }
@@ -11543,6 +11583,7 @@ function afterRender(){
   /* Live chat: while the বার্তা tab is open, keep the thread fresh. */
   if(ui.tab==="guardianmsg"){ fetchGuardianMessages(); if(isGuardian()) scheduleGuardianChatPoll(); }
   if(ui.tab==="complaints") fetchOwnComplaintReplies();
+  try{ var _imgs=document.querySelectorAll("img:not([loading])"); for(var _ii=0;_ii<_imgs.length;_ii++){ _imgs[_ii].loading="lazy"; _imgs[_ii].decoding="async"; } }catch(e){}
   if(ui.sheet==="camera"){
     var v=document.getElementById("cameraVideo");
     if(v && cameraStream) attachCameraVideo();
