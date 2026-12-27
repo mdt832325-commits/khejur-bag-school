@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2045-adminhide" />
+<meta name="app-version" content="20261227-2110-profile" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -60,6 +60,20 @@ header.mast{background:linear-gradient(135deg,#1e3a8a 0%,#1d4ed8 55%,#0ea5e9 100
 .mast-sub{font-size:13px;color:rgba(255,255,255,.85);margin:1px 0 0}
 .mast-addr{font-size:13px;color:rgba(255,255,255,.7);margin:0}
 .mast-actions{margin-left:auto;display:flex;gap:8px;align-items:flex-start}
+.my-avatar-btn{width:42px;height:42px;border-radius:50%;border:2.5px solid #fbbf24;padding:0;overflow:hidden;background:linear-gradient(135deg,#1e40af,#0ea5e9);color:#fff;font-size:19px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.my-avatar-btn img{width:100%;height:100%;object-fit:cover;display:block}
+.profile-idcard{background:linear-gradient(150deg,#172554,#1e40af 60%,#0369a1);color:#fff;border-radius:22px;padding:18px;margin-top:12px;box-shadow:0 14px 34px rgba(15,23,42,.35)}
+.profile-idcard .pid-top{display:flex;gap:14px;align-items:center}
+.profile-idcard .pid-photo{width:86px;height:86px;border-radius:50%;object-fit:cover;border:3px solid #fbbf24;flex:none;background:#fff}
+.profile-idcard .pid-photo-fallback{width:86px;height:86px;border-radius:50%;border:3px solid #fbbf24;flex:none;display:flex;align-items:center;justify-content:center;font-size:38px;background:rgba(255,255,255,.15)}
+.profile-idcard h3{margin:2px 0;font-size:21px;line-height:1.3}
+.profile-idcard .pid-id{display:inline-block;background:#fbbf24;color:#78350f;font-weight:800;border-radius:999px;padding:3px 12px;font-size:14px;letter-spacing:.04em}
+.profile-rows{margin-top:14px;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.25);border-radius:16px;padding:6px 14px}
+.profile-row{display:flex;gap:10px;padding:9px 0;border-bottom:1px dashed rgba(255,255,255,.28);font-size:15px}
+.profile-row:last-child{border-bottom:none}
+.profile-row .pr-k{flex:none;width:118px;font-weight:700;color:#fde68a}
+.profile-row .pr-v{min-width:0;word-break:break-word}
+.profile-row .subj-chip{display:inline-block;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.4);border-radius:999px;padding:2px 10px;margin:2px 3px 2px 0;font-size:13px;font-weight:600}
 .icon-btn{border:0;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;padding:10px;display:grid;place-items:center}
 .icon-btn:active{background:rgba(255,255,255,.32)}
 .icon-btn.gold{background:linear-gradient(135deg,#f97316,#ea580c);box-shadow:0 4px 12px rgba(234,88,12,.45)}
@@ -6213,6 +6227,7 @@ function mastheadHtml(s){
     + (s.address?'<p class="mast-addr">'+esc(s.address)+"</p>":"")
     + "</div>"
     + '<div class="mast-actions">'
+    + myAvatarBtnHtml()
     + '<button type="button" class="icon-btn theme-btn" data-act="toggle-theme" aria-label="ডার্ক / লাইট মোড"><span class="moon">🌙</span><span class="sun">☀️</span></button>'
     + '<button type="button" class="icon-btn" data-act="refresh" aria-label="তথ্য রিফ্রেশ করুন"'+(refreshing?' disabled':"")+'>'+icon("refresh", refreshing?"spin":"")+"</button>"
     + '<div class="menu-anchor"><button type="button" class="icon-btn gold" data-act="toggle-menu" aria-label="মেনু খুলুন" aria-expanded="'+(ui.menuOpen?"true":"false")+'">'+icon("dots")+"</button>"+menu+"</div>"
@@ -6456,6 +6471,60 @@ function studentDetailLockedHtml(){
     + '<p class="dim" style="margin:8px 0 0">এই শিক্ষার্থীর তথ্য শুধু ওই শিক্ষার্থী নিজে দেখতে পারে। আপনার তথ্য দেখতে <b>রেজাল্ট ও ফি</b> ট্যাবে যান।</p></div>';
 }
 
+
+/* ---- student profile (own only) ----
+   Display-only derived ID: KDS2-<class no.>-<roll>-<record suffix>.
+   Nothing new is written to the server; the suffix comes from the
+   existing record id so two students never share an ID. */
+function studentDisplayId(st){
+  var ci = D.classes.indexOf(st.className);
+  var cls = ci>=0 ? String(ci+1) : "0";
+  if(cls.length<2) cls = "0"+cls;
+  var roll = String(parseInt(st.roll,10)||0);
+  while(roll.length<3) roll = "0"+roll;
+  var suf = String(st.id||"").replace(/[^a-z0-9]/gi,"").slice(-4).toUpperCase() || "0000";
+  return "KDS2-"+cls+roll+"-"+suf;
+}
+function myAvatarBtnHtml(){
+  if(!isGuardian() || isAdmin() || isTeacher()) return "";
+  var kids = myChildren();
+  var me = kids[0] || null;
+  var inner = (me && safeImg(me.photo)) ? '<img src="'+safeImg(me.photo)+'" alt="আমার ছবি" />' : "🎓";
+  return '<button type="button" class="my-avatar-btn" data-act="open-my-profile" aria-label="আমার প্রোফাইল" title="আমার প্রোফাইল">'+inner+'</button>';
+}
+function studentProfileCardHtml(st, myFees, myRes, childLoading){
+  var subjects = [];
+  (myRes||[]).forEach(function(r){ (Array.isArray(r.subjects)?r.subjects:[]).forEach(function(x){ var n=x&&(x.subject||x.name); if(n && subjects.indexOf(n)<0) subjects.push(n); }); });
+  if(!subjects.length && typeof RESULT_SUBJECTS!=="undefined") subjects = RESULT_SUBJECTS.slice();
+  var paid = [], due = [], paidAmt = 0, dueAmt = 0;
+  (myFees||[]).forEach(function(f){
+    if(f.status==="paid"){ paid.push(f); paidAmt += Number(f.amount)||0; }
+    else { due.push(f); dueAmt += Number(f.amount)||0; }
+  });
+  function feeLine(list){ return list.map(function(f){ return esc(f.month)+" ("+fmtMoney(f.amount)+(f.status==="partial"?" • আংশিক":"")+")"; }).join(", "); }
+  var feeHtml;
+  if(childLoading) feeHtml = "লোড হচ্ছে…";
+  else if(!(myFees||[]).length) feeHtml = "এখনো বেতনের হিসাব দেওয়া হয়নি।";
+  else feeHtml = (paid.length ? "✅ পরিশোধিত: "+feeLine(paid)+"<br/>" : "")
+    + (due.length ? "⏳ বকেয়া: "+feeLine(due)+"<br/>" : "")
+    + "মোট পরিশোধিত: <b>"+fmtMoney(paidAmt)+"</b>" + (dueAmt ? " • মোট বকেয়া: <b>"+fmtMoney(dueAmt)+"</b>" : "");
+  function row(k,v){ return '<div class="profile-row"><span class="pr-k">'+k+'</span><span class="pr-v">'+v+'</span></div>'; }
+  return '<section class="profile-idcard" aria-label="আমার প্রোফাইল">'
+    + '<div class="pid-top">'
+    + (safeImg(st.photo) ? '<img class="pid-photo" src="'+safeImg(st.photo)+'" alt="আমার ছবি" />' : '<div class="pid-photo-fallback">🎓</div>')
+    + '<div style="min-width:0"><span class="pid-id">আইডি: '+esc(studentDisplayId(st))+'</span><h3>'+esc(st.name)+'</h3>'
+    + '<div style="opacity:.92;font-size:14px">'+esc(st.className)+(st.section?" • "+esc(st.section):"")+' • রোল: '+esc(bnNum(Number(st.roll)||st.roll))+'</div></div></div>'
+    + '<div class="profile-rows">'
+    + row("🪪 শিক্ষার্থী আইডি", "<b>"+esc(studentDisplayId(st))+"</b>")
+    + row("👤 নাম", esc(st.name))
+    + row("🏫 শ্রেণী", esc(st.className))
+    + (st.section ? row("📚 শাখা/বিভাগ", esc(st.section)) : "")
+    + row("🔢 রোল", esc(bnNum(Number(st.roll)||st.roll)))
+    + row("📖 বিষয়সমূহ", subjects.map(function(x){ return '<span class="subj-chip">'+esc(x)+'</span>'; }).join(""))
+    + row("💰 মাসিক বেতন", feeHtml)
+    + '</div></section>';
+}
+
 function studentDetailHtml(st){
   var myAtt = [], myRes = [], myFees = [];
   Object.keys(D.attendance).forEach(function(k){
@@ -6497,6 +6566,7 @@ function studentDetailHtml(st){
       + '<div class="row-btns"><button type="button" class="btn ghost small" data-act="photo-pick" data-kind="myphoto">🖼️ গ্যালারি থেকে ছবি দিন</button>'
       + '<button type="button" class="btn ghost small" data-photo-camera="myphoto">📷 ক্যামেরায় ছবি তুলুন</button></div></section>';
   }
+  if(canSeePrivate) html += studentProfileCardHtml(st, myFees, myRes, childLoading);
   html += '<div class="detail-grid">';
   if(canSeePrivate){
     html += '<div class="detail-box"><h4>'+icon("calcheck")+' হাজিরা</h4>'
@@ -10981,6 +11051,14 @@ document.addEventListener("click", function(e){
     else { clearAdminReveal(); }
     ui.menuOpen=false; render(); window.scrollTo(0,0);
   }
+  else if(act==="open-my-profile"){
+      if(!isGuardian() || isAdmin() || isTeacher()){ render(); return; }
+      var _kids = myChildren();
+      ui.tab = "mychild";
+      ui.myChildId = _kids.length ? _kids[0].id : null;
+      ui.menuOpen = false;
+      render();
+    }
   else if(act==="logo-tap"){
     var now=Date.now();
     if(now-logoTaps.firstAt>2500){ logoTaps={count:1,firstAt:now}; }
