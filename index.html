@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2140-profileprefill" />
+<meta name="app-version" content="20261227-2205-approval" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1409,20 +1409,24 @@ function publicData(src){
   pub.fees = [];
   // Parents' names + ID number are admin-only too: they never ride
   // the public node every phone downloads (private studentPrivate).
-  pub.students.forEach(function(s){ delete s.guardianPhone; delete s.guardianPhones;
+  /* Defensive: callers may pass a PARTIAL object (pushRegisteredStudent
+     passed {students:[sd]} with no teachers array — pub.teachers.forEach
+     threw, so the registered student's record NEVER reached the server
+     and the admin saw no record at all, 27 Dec). */
+  (pub.students||[]).forEach(function(s){ delete s.guardianPhone; delete s.guardianPhones;
     delete s.fatherName; delete s.motherName; delete s.idNumber; });
-  pub.teachers.forEach(function(t){ delete t.phone; });
+  (pub.teachers||[]).forEach(function(t){ delete t.phone; });
   return pub;
 }
 function privateData(src){
   var phones = {};
   var studentPrivate = {};
-  src.students.forEach(function(s){
+  (src.students||[]).forEach(function(s){
     if(s.fatherName || s.motherName || s.idNumber)
       studentPrivate["s_"+s.id] = { fatherName:s.fatherName||"", motherName:s.motherName||"", idNumber:s.idNumber||"" };
   });
-  src.students.forEach(function(s){ var phs = studentGuardianPhones(s); if(phs.length) phones["s_"+s.id] = phs; });
-  src.teachers.forEach(function(t){ if(t.phone) phones["t_"+t.id] = t.phone; });
+  (src.students||[]).forEach(function(s){ var phs = studentGuardianPhones(s); if(phs.length) phones["s_"+s.id] = phs; });
+  (src.teachers||[]).forEach(function(t){ if(t.phone) phones["t_"+t.id] = t.phone; });
   return { admins: src.admins, guardians: src.guardians || [], adminUids: src.adminUids || {}, phones: phones, complaints: src.complaints || [], deletionRequests: src.deletionRequests || [], results: src.results || [], fees: src.fees || [], teacherMessages: src.teacherMessages || [], guardianMessages: src.guardianMessages || {}, calls: src.calls || {}, teacherAttendance: src.teacherAttendance || {}, teacherLeaves: src.teacherLeaves || [], cctvLink: src.cctvLink || "", quizAttempts: src.quizAttempts || [], studentPrivate: studentPrivate };
 }
 /* Complaints come back from Firebase either as an array or as an
@@ -2331,22 +2335,198 @@ function pushOwnStudentPhoto(st){
   if(idx<0) return Promise.resolve(false);
   return pushPublicChild("students/" + idx + "/photo", st.photo || "");
 }
-function pushRegisteredStudent(sd){
-  /* Append-only: rules allow creating public/students/<idx> only
-     where nothing exists yet, so a registering student can never
-     overwrite another student. Retry at the next free index if a
-     simultaneous registration took the slot. */
-  persistLocal();
-  var pubRec=publicData({students:[sd]}).students[0];
-  var startIdx=Math.max(0,(D.students||[]).length-1);
-  var attempt=function(idx, tries){
-    return pushPublicChild("students/" + idx, pubRec).then(function(ok){
-      if(ok) return true;
-      if(tries>0) return attempt(idx+1, tries-1);
-      return false;
-    });
+function publicStudentRecord(sd){
+  /* EXACTLY the public shape (rules v3 create-only check: children
+     id/name/className/roll present, NO guardianPhone/guardianPhones).
+     Built explicitly — publicData({students:[sd]}) used to throw on
+     the missing teachers array, so the record never reached the
+     server and the admin panel showed no such student (27 Dec). */
+  var rec = { id:String(sd.id), name:sd.name||"", roll:String(sd.roll===null||sd.roll===undefined?"":sd.roll),
+    className:sd.className||"", section:sd.section||"", photo:sd.photo||"" };
+  /* Admin-approval state rides the public record: the student can
+     create it once (pending) but rules v3 then block student edits
+     (photo only), so only an admin can accept/reject. Records with
+     NO approvalStatus are grandfathered approved (pre-27-Dec and
+     admin-created students never become pending retroactively). */
+  if(sd.approvalStatus) rec.approvalStatus = sd.approvalStatus;
+  if(sd.registeredAt) rec.registeredAt = sd.registeredAt;
+  return rec;
+}
+function fetchServerStudents(){
+  /* Promise<[{key,rec}]|null> — null = could not read (offline/denied),
+     [] = node read fine and is empty. Public node is world-readable. */
+  var norm=function(val){
+    var out=[];
+    if(Array.isArray(val)) val.forEach(function(r,i){ if(r) out.push({key:String(i), rec:r}); });
+    else if(val && typeof val==="object") Object.keys(val).forEach(function(k){ if(val[k]) out.push({key:String(k), rec:val[k]}); });
+    return out;
   };
-  return attempt(startIdx, 5);
+  var work=null;
+  try{
+    if(fbPub && !restMode) work=fbPub.child("students").once("value").then(function(snap){ return norm(snap.val()); });
+    else if(fbDbUrl) work=restGet("public/students").then(norm);
+    else { var base=""; try{ base=fcmDbBase(); }catch(e){} if(base) work=fetch(base+"/schoolApp/v1/public/students.json"+authQuery(),{cache:"no-store"}).then(function(r){ if(!r.ok) throw new Error("http "+r.status); return r.json(); }).then(norm); }
+  }catch(e){ work=null; }
+  if(!work) return Promise.resolve(null);
+  return Promise.race([work, new Promise(function(res){ setTimeout(function(){ res(null); }, 7000); })])
+    .then(function(v){ return v; }, function(){ return null; });
+}
+function pushRegisteredStudent(sd){
+  /* Append-only create at a VERIFIED free index: rules allow creating
+     public/students/<idx> only where nothing exists yet, so a student
+     can never overwrite another student. The free index comes from a
+     fresh server read (the local list can be stale/short, and guessing
+     length-1 collided with existing records). Idempotent: a record
+     with this id already on the server counts as success. Never
+     throws — resolves true/false. */
+  try{
+    persistLocal();
+    if(!fbPub && !fbDbUrl){ var b=""; try{ b=fcmDbBase(); }catch(e){} if(!b) return Promise.resolve(isLocalOnlyMode() && persistLocal()); }
+    var pubRec=publicStudentRecord(sd);
+    var attempt=function(tries){
+      return fetchServerStudents().then(function(list){
+        if(list){
+          if(list.some(function(e){ return e.rec && String(e.rec.id)===String(sd.id); })) return true;
+          var used={}; list.forEach(function(e){ used[e.key]=true; });
+          var idx=0; while(used[String(idx)]) idx++;
+          return pushPublicChild("students/" + idx, pubRec).then(function(ok){
+            if(ok) return true;
+            return tries>0 ? attempt(tries-1) : false;
+          });
+        }
+        /* Server list unreadable: fall back to probing upward from the
+           local length (create-only rules still protect others). */
+        var startIdx=Math.max(0,(D.students||[]).length-1);
+        var probe=function(i,t){
+          return pushPublicChild("students/" + i, pubRec).then(function(ok){
+            if(ok) return true;
+            return t>0 ? probe(i+1,t-1) : false;
+          });
+        };
+        return probe(startIdx, 12);
+      });
+    };
+    return attempt(6).then(function(ok){ return !!ok; }, function(){ return false; });
+  }catch(e){ return Promise.resolve(false); }
+}
+function adoptOwnRecord(id, replaceGhosts){
+  if(!Array.isArray(ui.myChildIds)) ui.myChildIds=[];
+  if(replaceGhosts) ui.myChildIds=ui.myChildIds.filter(function(x){ return (D.students||[]).some(function(s){ return String(s.id)===String(x); }); });
+  if(!ui.myChildIds.some(function(x){ return String(x)===String(id); })) ui.myChildIds.push(id);
+  ui.myChildId=id;
+  ui.guardianIdsFetchedAt=Date.now();
+  try{ localStorage.setItem(GUARDIAN_CHILDREN_KEY, JSON.stringify(ui.myChildIds)); }catch(e){}
+  try{ persistLocal(); }catch(e){}
+}
+/* Orphan heal (27 Dec): accounts created while pushRegisteredStudent
+   threw have Auth + a saved guardian profile + a link to a record
+   that does not exist — the admin sees no student and the profile
+   asked name/roll again and "mismatched". On login / profile open,
+   silently make the record real: link to an exact name+class+roll
+   admin record if one exists, otherwise create the student record
+   from the registration/profile data (allowed create-only path) and
+   link it, so the admin list shows the student and the profile opens
+   directly. Own phone only; ambiguous matches create/link NOTHING. */
+function ensureOwnStudentRecord(){
+  if(!guardianPhone) return Promise.resolve(false);
+  if(ui._orphanHealPromise) return ui._orphanHealPromise;
+  var phone=guardianPhone;
+  if(ui._orphanHealOkPhone===phone) return Promise.resolve(true);
+  if(ui._orphanHealDonePhone===phone && Date.now()-(ui._orphanHealAt||0)<60000) return Promise.resolve(!!ui._orphanHealOk);
+  var p=new Promise(function(resolve){
+    loadGuardianAccount(phone, function(acc){
+      if(acc && !guardianByPhone(phone)) D.guardians.push(acc);
+      var prof=(typeof myProfileData==="function") ? myProfileData() : {};
+      var name=prof.name||(acc&&acc.profileName)||"";
+      var cls=prof.className||(acc&&acc.profileClass)||"";
+      var roll=prof.roll||(acc&&acc.profileRoll)||"";
+      var section=prof.section||(acc&&acc.profileSection)||"";
+      var photo=prof.photo||(acc&&acc.profilePhoto)||"";
+      fetchServerStudents().then(function(list){
+        var localOwn=(typeof ownStudentRecords==="function") ? ownStudentRecords() : [];
+        if(list){
+          var serverById={};
+          list.forEach(function(e){ if(e.rec && e.rec.id!==null && e.rec.id!==undefined) serverById[String(e.rec.id)]=e.rec; });
+          var ownIds=(Array.isArray(ui.myChildIds)?ui.myChildIds:[]).map(String);
+          var onServer=localOwn.filter(function(s){ return !!serverById[String(s.id)]; })[0]
+            || list.map(function(e){ return e.rec; }).filter(function(r){ return r && ownIds.indexOf(String(r.id))>=0; })[0]
+            || null;
+          if(onServer){
+            if(!(D.students||[]).some(function(s){ return String(s.id)===String(onServer.id); })){
+              var rec={}; Object.keys(onServer).forEach(function(k){ rec[k]=onServer[k]; });
+              rec.guardianPhone=phone; rec.guardianPhones=[phone];
+              D.students.push(rec);
+            }
+            adoptOwnRecord(onServer.id, false);
+            resolve(true); return;
+          }
+          if(localOwn.length){
+            /* Local record exists but never landed on the server. */
+            var sd=localOwn[0];
+            if(!sd.guardianPhone){ sd.guardianPhone=phone; sd.guardianPhones=[phone]; }
+            pushRegisteredStudent(sd).then(function(ok){
+              if(ok){ adoptOwnRecord(sd.id, true); pushSelfLinkToPrivate(sd.id,[phone],phone); }
+              resolve(!!ok);
+            });
+            return;
+          }
+          if(name && cls && roll){
+            var matches=list.map(function(e){ return e.rec; }).filter(function(r){
+              return r && normalizeStudentName(r.name)===normalizeStudentName(name)
+                && String(r.className||"").trim()===String(cls).trim()
+                && studentRollMatches(r.roll, roll);
+            });
+            if(matches.length===1){
+              var m=matches[0];
+              if(!(D.students||[]).some(function(s){ return String(s.id)===String(m.id); })){
+                var mrec={}; Object.keys(m).forEach(function(k){ mrec[k]=m[k]; });
+                mrec.guardianPhone=phone; mrec.guardianPhones=[phone];
+                D.students.push(mrec);
+              }
+              adoptOwnRecord(m.id, true);
+              pushSelfLinkToPrivate(m.id,[phone],phone);
+              resolve(true); return;
+            }
+            if(matches.length>1){ resolve(false); return; }
+            var nsd={ id:uid(), name:name, fatherName:"", motherName:"", roll:String(roll).trim(),
+              idNumber:"", className:cls, section:section||"", guardianPhone:phone,
+              guardianPhones:[phone], photo:photo||"" };
+            D.students.push(nsd);
+            pushRegisteredStudent(nsd).then(function(ok){
+              adoptOwnRecord(nsd.id, true);
+              if(ok) pushSelfLinkToPrivate(nsd.id,[phone],phone);
+              resolve(!!ok);
+            });
+            return;
+          }
+          resolve(false); return;
+        }
+        /* Server unreadable: local-only mode keeps the local record;
+           otherwise wait for a later retry (profile form collects the
+           missing data only when the profile itself is incomplete). */
+        if(localOwn.length){ resolve(true); return; }
+        if(name && cls && roll && isLocalOnlyMode()){
+          var lsd={ id:uid(), name:name, fatherName:"", motherName:"", roll:String(roll).trim(),
+            idNumber:"", className:cls, section:section||"", guardianPhone:phone,
+            guardianPhones:[phone], photo:photo||"" };
+          D.students.push(lsd);
+          adoptOwnRecord(lsd.id, true);
+          resolve(true); return;
+        }
+        resolve(false);
+      });
+    });
+  });
+  ui._orphanHealPromise=p;
+  p.then(function(ok){
+    ui._orphanHealPromise=null;
+    ui._orphanHealAt=Date.now();
+    ui._orphanHealOk=!!ok;
+    ui._orphanHealDonePhone=phone;
+    if(ok) ui._orphanHealOkPhone=phone;
+    if(ui.tab==="profile") render();
+  });
+  return p;
 }
 function registerTeacherUid(){
   /* After teacher Firebase Auth sign-in, register this UID as a
@@ -2428,6 +2608,84 @@ function ownStudentRecords(){
   return D.students.filter(function(s){
     return !!ids[String(s.id)] || studentHasGuardianPhone(s, guardianPhone);
   });
+}
+/* ---------------- admin approval (27 Dec) ----------------
+   New self-registrations are PENDING until the admin accepts.
+   approvalStatus lives on the public student record (see
+   publicStudentRecord): student creates it as "pending", rules v3
+   block later student edits, admin accept/reject writes it via the
+   normal admin save. Absent status = approved (grandfathered). */
+function studentApprovalStatus(st){
+  var v = st && st.approvalStatus;
+  return (v==="pending" || v==="rejected") ? v : "approved";
+}
+function myApprovalState(){
+  if(!guardianPhone || isAdmin() || isTeacher()) return "approved";
+  var kids = ownStudentRecords();
+  if(!kids.length) return "approved"; /* record not healed/loaded yet */
+  if(kids.some(function(k){ return studentApprovalStatus(k)==="approved"; })) return "approved";
+  if(kids.some(function(k){ return studentApprovalStatus(k)==="pending"; })) return "pending";
+  return "rejected";
+}
+function approvalGateHtml(state){
+  var kids = ownStudentRecords();
+  var me = kids[0] || {};
+  var prof = (typeof myProfileData==="function") ? myProfileData() : {};
+  var name = me.name || prof.name || "";
+  var head = state==="pending" ? "⏳ অ্যাকাউন্ট পেন্ডিং আছে" : "🚫 অ্যাকাউন্ট অনুমোদিত হয়নি";
+  var body = state==="pending"
+    ? "আপনার অ্যাকাউন্ট এখনো অ্যাপ্রুভ হয়নি — পেন্ডিং আছে। অ্যাডমিন অ্যাকসেপ্ট করলেই আপনার সব তথ্য এখানে খুলে যাবে।"
+    : "দুঃখিত, আপনার অ্যাকাউন্টটি অ্যাডমিন অনুমোদন করেননি। ভুল হয়ে থাকলে স্কুলে যোগাযোগ করুন।";
+  return '<section class="card" style="text-align:center;padding:28px 18px">'
+    + '<div style="font-size:44px;margin-bottom:8px">'+(state==="pending"?"⏳":"🚫")+'</div>'
+    + '<h2 class="sec-title" style="justify-content:center">'+head+'</h2>'
+    + (name ? '<p style="margin:0 0 6px"><b>'+esc(name)+'</b>'+(me.className?' • '+esc(me.className):"")+(me.roll?' • রোল: '+esc(bnNum(Number(me.roll)||me.roll)):"")+'</p>' : "")
+    + '<p class="dim" style="margin:0 auto 14px;max-width:420px">'+body+'</p>'
+    + '<button type="button" class="btn gold" data-act="refresh">🔄 আবার দেখুন</button>'
+    + '</section>'
+    + (state==="pending" && typeof myProfilePhotoHtml==="function" ? myProfilePhotoHtml(prof) : "")
+    + profileLogoutHtml();
+}
+function pendingApprovalPhone(st){
+  var phs = studentGuardianPhones(st);
+  if(phs.length) return phs[0];
+  var g = (D.guardians||[]).filter(function(x){
+    return x && x.profileName && normalizeStudentName(x.profileName)===normalizeStudentName(st.name)
+      && String(x.profileClass||"")===String(st.className||"")
+      && studentRollMatches(x.profileRoll, st.roll);
+  })[0];
+  return g ? g.phone : "";
+}
+function adminApprovalsHtml(){
+  var pending = (D.students||[]).filter(function(x){ return studentApprovalStatus(x)==="pending"; });
+  var rejected = (D.students||[]).filter(function(x){ return studentApprovalStatus(x)==="rejected"; });
+  if(!pending.length && !rejected.length) return "";
+  var card = function(st, isPending){
+    var phone = pendingApprovalPhone(st);
+    var g = phone ? guardianByPhone(phone) : null;
+    var photo = st.photo || (g && g.profilePhoto) || "";
+    return '<div class="list-row" style="align-items:center">'
+      + (safeImg(photo) ? '<img src="'+safeImg(photo)+'" alt="" style="width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none" />'
+                        : '<span class="avatar-fallback" style="width:48px;height:48px;flex:none">'+icon("grad")+'</span>')
+      + '<div class="grow"><b>'+esc(st.name)+'</b><small>'+esc(st.className)+(st.section?" • "+esc(st.section):"")+' • রোল: '+esc(bnNum(Number(st.roll)||st.roll))
+      + (phone ? ' • 📱 '+esc(phone) : ' • ফোন পাওয়া যায়নি')
+      + (st.registeredAt ? ' • '+fmtDateBn(st.registeredAt) : '')+'</small></div>'
+      + '<button type="button" class="mini-btn" data-act="approval-accept" data-id="'+esc(st.id)+'">✅ অ্যাকসেপ্ট</button>'
+      + (isPending ? '<button type="button" class="mini-btn danger" data-act="approval-reject" data-id="'+esc(st.id)+'">❌ রিজেক্ট</button>' : "")
+      + '</div>';
+  };
+  var html = "";
+  if(pending.length){
+    html += '<section class="card" style="border-top:4px solid var(--gold)"><h2 class="sec-title">⏳ নতুন অ্যাকাউন্ট — অনুমোদনের অপেক্ষায় ('+bnNum(pending.length)+')</h2>'
+      + '<p class="dim small" style="margin-top:0">নিজে রেজিস্ট্রেশন করা শিক্ষার্থীরা এখানে পেন্ডিং থাকে। অ্যাকসেপ্ট করলেই তাদের অ্যাকাউন্ট চালু হবে; রিজেক্ট করলে তারা ঢুকতে পারবে না।</p>'
+      + pending.map(function(st){ return card(st, true); }).join("") + '</section>';
+  }
+  if(rejected.length){
+    html += '<section class="card"><h2 class="sec-title">🚫 রিজেক্ট করা অ্যাকাউন্ট ('+bnNum(rejected.length)+')</h2>'
+      + '<p class="dim small" style="margin-top:0">ভুলে রিজেক্ট হয়ে থাকলে এখান থেকে অ্যাকসেপ্ট করে চালু করা যাবে।</p>'
+      + rejected.map(function(st){ return card(st, false); }).join("") + '</section>';
+  }
+  return html;
 }
 function myChildren(){
   if(isAdmin() && !guardianPhone) return D.students.slice();
@@ -2770,6 +3028,11 @@ function fetchMyChildIds(cb){
        admin-restored phones) links automatically too — before any
        "not linked" message is shown. */
     try{ if(typeof autoLinkMyChildrenByPhone==="function") autoLinkMyChildrenByPhone(guardianPhone); }catch(e){}
+    /* Orphan heal: an account whose student record never reached the
+       server (27 Dec push crash) gets its record created/linked
+       silently from the registration profile — admin sees the
+       student, profile opens directly, nothing is asked again. */
+    try{ if(typeof ensureOwnStudentRecord==="function") ensureOwnStudentRecord(); }catch(e){}
     ui.guardianIdsFetchedAt = Date.now();
     ui.guardianIdsLoading = false;
     try{ localStorage.setItem(GUARDIAN_CHILDREN_KEY, JSON.stringify(ui.myChildIds)); }catch(e){}
@@ -6162,6 +6425,10 @@ function adminDeletionHtml(){
 
 function mainContentHtml(s){
   var html = "";
+  /* Pending/rejected self-registered students see ONLY the approval
+     screen (photo add + logout) — no student data until accepted. */
+  var _appr = (typeof myApprovalState==="function") ? myApprovalState() : "approved";
+  if(_appr!=="approved" && ui.tab!=="admin") return approvalGateHtml(_appr);
   if(ui.tab==="home") html += homeHtml(s);
   else if(ui.tab==="students") html += studentsHtml();
   else if(ui.tab==="attendance") html += attendanceHtml();
@@ -6764,6 +7031,14 @@ function myProfileHtml(){
   if(!kids.length){
     if(ui.guardianIdsLoading || !ui.guardianIdsFetchedAt)
       return html + '<div class="card empty">আপনার প্রোফাইল লোড হচ্ছে… একটু অপেক্ষা করুন।</div>' + profileLogoutHtml();
+    /* Registration data is already known — heal the missing record
+       silently instead of asking name/roll again (27 Dec). The form
+       below is only for accounts with NO saved profile data. */
+    var _prof0 = myProfileData();
+    if(_prof0.name && _prof0.className && _prof0.roll && ui._orphanHealDonePhone!==guardianPhone){
+      ensureOwnStudentRecord();
+      return html + '<div class="card empty">আপনার প্রোফাইল লোড হচ্ছে… একটু অপেক্ষা করুন।</div>' + profileLogoutHtml();
+    }
     var _classes = (D.classes && D.classes.length) ? D.classes : CLASSES_DEFAULT;
     var _prof = myProfileData();
     return html + myProfilePhotoHtml(_prof)
@@ -9694,6 +9969,7 @@ function adminHtml(){
     + '<div class="status-line" id="syncStatusAdmin" data-sync-status style="justify-content:flex-start">'+statusHtml()+"</div></section>";
   html += adminShareCardHtml();
   html += adminStatsSummaryHtml();
+  html += adminApprovalsHtml();
   var secs = [["stats","📊 পরিসংখ্যান"],["notices","নোটিশ"],["students","শিক্ষার্থী"],["teachers","শিক্ষক"],["attendance","হাজিরা"],["results","রেজাল্ট"],["fees","ফি"],["teachermsg","শিক্ষক বার্তা"],["routine","ক্লাস রুটিন"],["homework","হোমওয়ার্ক"],["exam","পরীক্ষা"],["teacheratt","শিক্ষক হাজিরা"],["cctv","CCTV"],["deletion","তথ্য মুছার অনুরোধ"],["guardians","শিক্ষার্থীগণ"],["admins","অ্যাডমিনগণ"],["settings","সেটিংস"],["guardianmsg","বার্তা"],["meetings","মিটিং"]];
   html += '<div class="admin-subnav">' + secs.map(function(x){
     return '<button type="button" class="'+(ui.adminSection===x[0]?"active":"")+'" data-act="admin-sec" data-sec="'+x[0]+'">'+x[1]+"</button>";
@@ -11441,6 +11717,7 @@ document.addEventListener("click", function(e){
   }
   else if(act==="guardian-logout"){
     guardianPhone=""; authSignOut(); ui.myChildIds=null; ui.myChildId=null; ui.guardianIdsLoading=false;
+    ui._orphanHealPromise=null; ui._orphanHealDonePhone=null; ui._orphanHealOkPhone=null; ui._orphanHealAt=0; ui._orphanHealOk=false; ui._profileAutoLinkKey=null; ui._profileLinkRetryPhone=null;
     clearLocalSessionData();
     try{ stopCallGuardianPoll(); }catch(e){}
     try{ untagGuardianForPush(); }catch(e){}
@@ -11466,6 +11743,18 @@ document.addEventListener("click", function(e){
   else if(act==="guardian-goto"){ ui.guardianMode=el.getAttribute("data-mode")||"login"; ui.guardianForgot=false; ui.tab="mychild"; ui.menuOpen=false; ui.studentDetailId=null; ui.myChildId=null; render(); window.scrollTo(0,0); }
   else if(act==="mychild-back"){ ui.myChildId=null; render(); }
   else if(act==="admin-sec"){ ui.adminSection=el.getAttribute("data-sec"); ui.confirmDelete=null; render(); }
+  else if(act==="approval-accept" || act==="approval-reject"){
+    if(!isAdmin()){ toast("শুধু অ্যাডমিন অনুমোদন দিতে পারেন"); return; }
+    var apSt = (D.students||[]).filter(function(x){ return String(x.id)===String(el.getAttribute("data-id")); })[0];
+    if(!apSt){ toast("শিক্ষার্থী পাওয়া যায়নি"); return; }
+    var apOld = apSt.approvalStatus;
+    apSt.approvalStatus = act==="approval-accept" ? "approved" : "rejected";
+    render();
+    save().then(function(ok){
+      if(!ok){ apSt.approvalStatus = apOld; render(); toast("সংরক্ষণ হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
+      toast(act==="approval-accept" ? "✅ "+apSt.name+"-এর অ্যাকাউন্ট অ্যাকসেপ্ট হয়েছে — এখন সে ঢুকতে পারবে" : "❌ "+apSt.name+"-এর অ্যাকাউন্ট রিজেক্ট হয়েছে");
+    });
+  }
   else if(act==="notice-edit"){ ui.editNoticeId=el.getAttribute("data-id"); render(); window.scrollTo(0,0); }
   else if(act==="notice-cancel-edit"){ ui.editNoticeId=null; ui.noticeTargetType=null; ui.noticeTargetClass=""; ui.noticeTargetStudentId=""; ui.noticeEditFor=null; ui.pendingNoticeFiles=[]; render(); }
   else if(act==="student-edit"){ ui.editStudentId=el.getAttribute("data-id"); ui.pendingStudentPhoto=""; clearPhotoPickState("student"); render(); window.scrollTo(0,0); }
@@ -12455,7 +12744,7 @@ document.addEventListener("submit", function(e){
         var finishRegister=function(authUid){
           if(regDone) return; regDone=true;
           /* Student record — EXACTLY the admin add-student shape. */
-          var sd={ name:rName, fatherName:"", motherName:"", roll:String(rRoll).trim(), idNumber:"", className:rClass, section:rSection, guardianPhone:rPhone, guardianPhones:[rPhone], photo:"" };
+          var sd={ name:rName, fatherName:"", motherName:"", roll:String(rRoll).trim(), idNumber:"", className:rClass, section:rSection, guardianPhone:rPhone, guardianPhones:[rPhone], photo:"", approvalStatus:"pending", registeredAt:new Date().toISOString() };
           sd.id=uid(); D.students.push(sd);
           /* Login account — EXACTLY the guardian-signup shape. */
           var na={ phone:rPhone, pwHash:h, email:"", profileName:rName, profileClass:rClass, profileRoll:String(rRoll).trim(), profileSection:rSection||"", profilePhoto:"", createdAt:new Date().toISOString() };
@@ -12484,7 +12773,10 @@ document.addEventListener("submit", function(e){
             try{ scheduleCallGuardianPoll(); }catch(e){}
             try{ syncNativeDeviceFlags(); }catch(e){}
             render();
-            pushRegisteredStudent(sd).then(function(ok){ toast(ok ? "রেজিস্ট্রেশন হয়েছে — স্বাগতম, "+rName : "রেজিস্ট্রেশন এই ফোনে হয়েছে, কিন্তু সার্ভারে পাঠানো যায়নি — ইন্টারনেট দেখে অ্যাডমিনকে জানান"); });
+            pushRegisteredStudent(sd).then(function(ok){
+              if(ok){ ui._orphanHealOkPhone=rPhone; ui._orphanHealDonePhone=rPhone; ui._orphanHealOk=true; }
+              toast(ok ? "রেজিস্ট্রেশন হয়েছে — অ্যাডমিন অ্যাকসেপ্ট করলেই অ্যাকাউন্ট চালু হবে" : "রেজিস্ট্রেশন এই ফোনে হয়েছে, কিন্তু সার্ভারে পাঠানো যায়নি — ইন্টারনেট দেখে আবার অ্যাপ খুলুন, নিজে থেকেই পাঠিয়ে দেবে");
+            });
           });
         };
         var checkThenRegister=function(authUid){
@@ -12601,7 +12893,7 @@ document.addEventListener("submit", function(e){
     if(ui.editStudentId){
       D.students.forEach(function(x){ if(x.id===ui.editStudentId){ x.name=sd.name; x.fatherName=sd.fatherName; x.motherName=sd.motherName; x.roll=sd.roll; x.idNumber=sd.idNumber; x.className=sd.className; x.section=sd.section; x.guardianPhone=sd.guardianPhone; x.guardianPhones=sd.guardianPhones; x.photo=sd.photo; } });
       ui.editStudentId=null;
-    } else { sd.id=uid(); D.students.push(sd); }
+    } else { sd.id=uid(); sd.approvalStatus="approved"; D.students.push(sd); }
     ui.pendingStudentPhoto=""; ui.studentGuardianPhonesEdit=null; ui.studentPhonesFor="";
     if(oldPhones) oldPhones.forEach(function(oldPh){ if(formPhones.indexOf(oldPh)<0) syncGuardianChildrenForPhone(oldPh); });
     render(); toastAfter(save(), sd.id ? "শিক্ষার্থী যোগ হয়েছে" : "শিক্ষার্থীর তথ্য আপডেট হয়েছে");
@@ -12671,6 +12963,13 @@ document.addEventListener("submit", function(e){
        own account first — even if the school record match fails, the
        boxes must never come back empty. */
     persistMyProfile({ name:String(v("name")||"").trim(), className:v("className"), roll:String(v("roll")||"").trim(), email:slEmail });
+    /* Already has own record: this form is a profile EDIT — saving it
+       must never "mismatch" against the school record (27 Dec). */
+    if(ownStudentRecords().length){
+      ui.sheet=null; ui.tab="profile"; render();
+      toast("প্রোফাইল সংরক্ষণ হয়েছে");
+      return;
+    }
     var slRes = selfLinkStudentByNameRoll(v("name"), v("className"), v("roll"), guardianPhone);
     if(slRes==="linked" || slRes==="already"){
       ui.sheet=null; ui.tab="profile";
@@ -12679,7 +12978,19 @@ document.addEventListener("submit", function(e){
       if(_linkedSt && _lp && !_linkedSt.photo){ _linkedSt.photo=_lp; pushOwnStudentPhoto(_linkedSt); }
       render(); toastAfter([save(), ui._selfLinkWrite], "প্রোফাইল সংরক্ষণ হয়েছে");
     }
-    else if(slRes==="not-found"){ render(); toast("প্রোফাইল সংরক্ষণ হয়েছে, কিন্তু স্কুলের রেকর্ডে এই নাম-শ্রেণী-রোল মেলেনি — অ্যাডমিনের সাথে যোগাযোগ করুন"); }
+    else if(slRes==="not-found"){
+      /* No admin record with this name/class/roll: CREATE the student
+         record from this data and link it silently (27 Dec) — the
+         student is never mismatch-blocked and the admin list gains
+         the record. */
+      ui.sheet=null; ui.tab="profile";
+      ui._orphanHealDonePhone=null; ui._orphanHealOkPhone=null; ui._orphanHealAt=0;
+      render();
+      ensureOwnStudentRecord().then(function(ok){
+        render();
+        toast(ok ? "প্রোফাইল সংরক্ষণ হয়েছে" : "প্রোফাইল সংরক্ষণ হয়েছে — সার্ভারে পাঠানো যায়নি, ইন্টারনেট দেখে আবার অ্যাপ খুলুন");
+      });
+    }
     else if(slRes==="ambiguous") toast("একাধিক মিল পাওয়া গেছে — অ্যাডমিনের সাথে যোগাযোগ করুন");
     else if(slRes==="already") toast("এই তথ্যটি ইতিমধ্যে আপনার সাথে যুক্ত আছে");
     else if(slRes==="full") toast("এই শিক্ষার্থীর সাথে ইতিমধ্যে সর্বোচ্চ ৪টি নম্বর যুক্ত আছে — অ্যাডমিনের সাথে যোগাযোগ করুন");
