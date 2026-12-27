@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-1630-adminstats" />
+<meta name="app-version" content="20261227-2045-adminhide" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -5875,6 +5875,24 @@ var ui = {
 };
 
 function isAdmin(){ return !!sessionPhone && D.admins.some(function(a){ return a.phone===sessionPhone && a.active!==false; }); }
+/* ADMIN VISIBILITY RULE (user order 27 Dec 2026): the admin login/panel
+   must NEVER appear inside a student or teacher account. Admin entry is
+   only from the logged-out entry screen (5x tap on the school name ->
+   admin tile -> admin login form). Any student/teacher session, and any
+   logout, wipes every revealed-admin flag so nothing admin-shaped can
+   leak into their view. */
+function clearAdminReveal(){
+  ui.adminRevealed = false;
+  ui.showAdminTile = false;
+  ui.secretTaps = 0;
+  if(ui.tab==="admin" && !isAdmin()) ui.tab = "home";
+}
+function guardAdminVisibility(){
+  /* Called on every render: a non-admin session (student/teacher) can
+     never carry revealed-admin state, whatever set it earlier. */
+  if(!isAdmin() && (isGuardian() || isTeacher())) clearAdminReveal();
+  else if(ui.tab==="admin" && !isAdmin() && !ui.adminRevealed) ui.tab = "home";
+}
 function currentAdmin(){ return D.admins.filter(function(a){ return a.phone===sessionPhone; })[0] || null; }
 function isPrimaryAdmin(){ var m=currentAdmin(); return !!(m && m.isPrimary); }
 function publicStudent(s){
@@ -6009,7 +6027,7 @@ function render(){
     document.getElementById("tickerTrack").innerHTML = "<span>📢 "+txt+"</span><span>📢 "+txt+"</span>";
   } else tk.hidden = true;
 
-  if(ui.tab==="admin" && !ui.adminRevealed && !isAdmin()) ui.tab = "home";
+  guardAdminVisibility();
 
   var html = "";
   html += mastheadHtml(s);
@@ -6106,10 +6124,10 @@ function mainContentHtml(s){
   if(ui.tab!=="admin" && ui.confirmDelete) html += confirmDeleteHtml();
   if(ui.tab!=="admin"){
     html += shareCardHtml();
-    if(!isAdmin()){
-      html += '<footer class="login-entry"><button type="button" class="btn ghost" data-act="open-login">'+icon("lock","sm")+' অ্যাডমিন লগইন</button>'
-        + '<p class="dim small" style="max-width:380px;margin:8px auto 0">শুধু স্কুলের অ্যাডমিনদের জন্য — তিনজন অ্যাডমিনের প্রত্যেকে নিজের ফোন নম্বর ও পাসওয়ার্ড দিয়ে লগইন করবেন।</p></footer>';
-    }
+    /* No admin-login footer here: this content only renders inside a
+       logged-in session, and admin entry belongs solely to the
+       logged-out entry screen (5x name tap). Student/teacher accounts
+       must never see an admin option (27 Dec 2026). */
   }
   return html;
 }
@@ -6121,7 +6139,7 @@ function mainContentHtml(s){
 function renderTabSwitch(){
   if(!D){ render(); return; }
   if(!isGuardian() && !isAdmin() && !isTeacher()){ render(); return; }
-  if(ui.tab==="admin" && !ui.adminRevealed && !isAdmin()) ui.tab = "home";
+  guardAdminVisibility();
   markOpinionsComplaintsSeen();
   var nav = appEl.querySelector("nav.tabs");
   if(nav){
@@ -6178,7 +6196,7 @@ function mastheadHtml(s){
       + (apkUpdateAvailable() ? '<button type="button" class="menu-row" data-act="open-apk">'+icon("download")+'<span><b>🆕 নতুন আপডেট আছে — v'+LATEST_APK.versionName+'</b><small>নতুন ফিচার পেতে APK আপডেট করুন</small></span></button>' : "")
       + '<button type="button" class="menu-row" data-act="refresh"'+(refreshing?' disabled':"")+'>'+icon("refresh", refreshing?"spin":"")+'<span><b>তথ্য রিফ্রেশ করুন</b><small>সর্বশেষ নোটিশ ও হাজিরা আনুন</small></span></button>'
       + (notifySupported() && Notification.permission!=="granted" ? '<button type="button" class="menu-row" data-act="notify-open">'+icon("bell")+'<span><b>নোটিফিকেশন অন করুন</b><small>জরুরি নোটিশ এলেই ফোনে জানানো হবে</small></span></button>' : "")
-      + '<button type="button" class="menu-row" data-act="'+(logged?"goto-admin":"open-login")+'">'+icon("lock")+'<span><b>'+(logged?"অ্যাডমিন প্যানেল":"অ্যাডমিন লগইন")+'</b><small>'+(logged?"অ্যাডমিন হিসেবে লগইন করা আছে":"শুধু স্কুলের অ্যাডমিনদের জন্য")+"</small></span></button>"
+      + (logged ? '<button type="button" class="menu-row" data-act="goto-admin">'+icon("lock")+'<span><b>অ্যাডমিন প্যানেল</b><small>অ্যাডমিন হিসেবে লগইন করা আছে</small></span></button>' : "")
       + ((isGuardian() || isTeacher()) ? '<button type="button" class="menu-row" data-act="open-change-password">'+icon("lock")+'<span><b>🔑 পাসওয়ার্ড পরিবর্তন করুন</b><small>নতুন পাসওয়ার্ড নিজে বসান</small></span></button>' : "")
       + (isGuardian() ? '<button type="button" class="menu-row" data-act="open-self-link">'+icon("search")+'<span><b>🔍 আমার তথ্য খুঁজুন</b><small>নাম, শ্রেণী ও রোল দিয়ে নিজের তথ্য যুক্ত করুন</small></span></button>' : "")
       + (isGuardian() ? '<button type="button" class="menu-row" data-act="guardian-logout"><span><b>🚪 শিক্ষার্থী থেকে লগআউট</b><small>ফোন: '+esc(guardianPhone)+'</small></span></button>' : "")
@@ -6204,7 +6222,7 @@ function mastheadHtml(s){
 var TABS = [["home","megaphone","নোটিশ"],["students","grad","শিক্ষার্থী"],["attendance","calcheck","হাজিরা"],["mychild","trophy","রেজাল্ট ও ফি"],["guardianmsg","chat","বার্তা"],["teachers","users","শিক্ষক"],["teachermsg","chat","শিক্ষক বার্তা"],["routine","calcheck","ক্লাস রুটিন"],["homework","grad","হোমওয়ার্ক"],["exam","trophy","পরীক্ষা"],["quiz","trophy","কুইজ প্রতিযোগিতা"],["dailyquiz","trophy","🎡 সাপ্তাহিক কুইজ"],["teacheratt","users","শিক্ষক হাজিরা"],["lessons","grad","বিষয় সমাধান"],["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]];
 function tabbarHtml(){
   var tabs = TABS.slice();
-  if(isAdmin() || ui.adminRevealed) tabs.push(["admin","lock","অ্যাডমিন"]);
+  if(isAdmin()) tabs.push(["admin","lock","অ্যাডমিন"]);
   return '<nav class="tabs" aria-label="প্রধান মেনু"><div class="wrap tabs-in">'
     + tabs.map(function(t){
       var badge = "";
@@ -6980,6 +6998,7 @@ function setTeacherSession(t, phone){
   teacherPhone = normPhone(phone || (t && t.phone) || "");
   teacherSession = { phone:teacherPhone, teacherId:(t && t.id) || "", name:(t && t.name) || "শিক্ষক", classes:(t && t.classes) || (t && t.classTaken ? [t.classTaken] : []), subjects:(t && t.subjects) || (t && t.subject ? [t.subject] : []) };
   ui.teacherId = teacherSession.teacherId; ui.teacherName = teacherSession.name; ui.teacherPhone = teacherPhone;
+  if(typeof clearAdminReveal==="function") clearAdminReveal();
   try{ localStorage.setItem("school-teacher-session", JSON.stringify(teacherSession)); }catch(e){}
 }
 function clearTeacherSession(){
@@ -9385,7 +9404,10 @@ function adminStatsHtml(){
 }
 
 function adminHtml(){
-  if(!isAdmin()) return loginHtml();
+  /* The admin login form lives ONLY on the entry screen
+     (entryHtml -> loginHtml). Inside the app shell a non-admin gets
+     nothing admin-shaped at all (27 Dec 2026). */
+  if(!isAdmin()) return "";
   mergeRootGuardians(); mergeRootTeacherAccounts();
   var me = currentAdmin();
   var html = '<section class="card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
@@ -10951,12 +10973,18 @@ document.addEventListener("click", function(e){
     if(wasMenuOpen) render(); else renderTabSwitch();
     window.scrollTo(0,0);
   }
-  else if(act==="goto-admin"){ ui.tab="admin"; ui.menuOpen=false; render(); }
-  else if(act==="open-login"){ ui.adminRevealed=true; ui.tab="admin"; ui.menuOpen=false; ensurePrivateLoaded(); render(); window.scrollTo(0,0); }
+  else if(act==="goto-admin"){ if(isAdmin()){ ui.tab="admin"; } ui.menuOpen=false; render(); }
+  else if(act==="open-login"){
+    /* Legacy action: admin login is entry-screen-only now. Inside a
+       student/teacher session this must do nothing admin-shaped. */
+    if(isAdmin()){ ui.tab="admin"; }
+    else { clearAdminReveal(); }
+    ui.menuOpen=false; render(); window.scrollTo(0,0);
+  }
   else if(act==="logo-tap"){
     var now=Date.now();
     if(now-logoTaps.firstAt>2500){ logoTaps={count:1,firstAt:now}; }
-    else { logoTaps.count++; if(logoTaps.count>=5){ logoTaps={count:0,firstAt:0}; ui.adminRevealed=true; ui.tab="admin"; ensurePrivateLoaded(); render(); } }
+    else { logoTaps.count++; if(logoTaps.count>=5){ logoTaps={count:0,firstAt:0}; if(isAdmin()){ ui.tab="admin"; render(); } } }
   }
   else if(act==="refresh"){
     /* A second tap while a refresh is already running does nothing —
@@ -11032,11 +11060,12 @@ document.addEventListener("click", function(e){
   else if(act==="show-forgot"){ var fc=document.getElementById("forgotCard"); if(fc){ fc.hidden=false; fc.scrollIntoView({behavior:"smooth"}); } }
   else if(act==="logout"){
     sessionPhone=""; authSignOut(); clearLocalSessionData(); syncNativeDeviceFlags();
-    ui.adminRevealed=false; ui.entryMode=null; ui.tab="home"; render(); toast("লগআউট হয়েছে");
+    clearAdminReveal(); ui.entryMode=null; ui.tab="home"; render(); toast("লগআউট হয়েছে");
   }
   else if(act==="teacher-logout"){
     clearTeacherSession(); clearLocalSessionData();
     syncNativeDeviceFlags();
+    clearAdminReveal();
     ui.entryMode=null; ui.tab="home"; render(); toast("শিক্ষক লগআউট হয়েছে");
   }
   else if(act==="teacher-mode"){ ui.teacherMode=el.getAttribute("data-mode")||"login"; render(); }
@@ -11120,10 +11149,15 @@ document.addEventListener("click", function(e){
     try{ stopCallGuardianPoll(); }catch(e){}
     try{ untagGuardianForPush(); }catch(e){}
     syncNativeDeviceFlags();
+    clearAdminReveal();
     ui.entryMode=null; ui.tab="home"; render(); toast("শিক্ষার্থী লগআউট হয়েছে");
   }
   else if(act==="guardian-mode"){ ui.guardianMode=el.getAttribute("data-mode")||"login"; ui.guardianForgot=false; render(); }
-  else if(act==="entry-pick"){ ui.entryMode=el.getAttribute("data-mode")||"guardian"; if(ui.entryMode==="admin") ensurePrivateLoaded(); render(); window.scrollTo(0,0); }
+  else if(act==="entry-pick"){
+    var pickMode=el.getAttribute("data-mode")||"guardian";
+    if(pickMode==="admin" && (!ui.showAdminTile || isGuardian() || isTeacher())){ clearAdminReveal(); render(); return; }
+    ui.entryMode=pickMode; if(ui.entryMode==="admin") ensurePrivateLoaded(); render(); window.scrollTo(0,0);
+  }
   else if(act==="secret-admin"){
     var nowTs=Date.now();
     if(!ui.secretTapAt || nowTs-ui.secretTapAt>3000){ ui.secretTaps=0; }
@@ -11997,7 +12031,7 @@ document.addEventListener("submit", function(e){
     var gph=normPhone(v("phone")), gpw=v("password");
     if(!gph || !gpw){ toast("ফোন নম্বর ও পাসওয়ার্ড দিন"); return; }
     var finishGuardianLogin = function(acc){
-      guardianPhone=gph; try{ localStorage.setItem(GUARDIAN_SESSION_KEY, gph); }catch(err){}
+      guardianPhone=gph; clearAdminReveal(); try{ localStorage.setItem(GUARDIAN_SESSION_KEY, gph); }catch(err){}
       ui.tab="mychild"; ui.myChildIds=null; ui.myChildId=null; ui.needsAuthRelogin=false;
       fetchMyChildIds(function(){ if(!ui.myChildIds || !ui.myChildIds.length) autoLinkMyChildrenByPhone(gph); try{ tagGuardianForPush(); }catch(e){} scheduleCallGuardianPoll(); syncNativeDeviceFlags(); toast("শিক্ষার্থী লগইন হয়েছে — স্বাগতম"); });
       render();
@@ -12052,7 +12086,7 @@ document.addEventListener("submit", function(e){
         saveGuardianAccount(na, function(saveOk){
           if(!saveOk){ authSignOut(); toast("অ্যাকাউন্ট সংরক্ষণ হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন"); return; }
           if(!guardianByPhone(sph)) D.guardians.push(na);
-          guardianPhone=sph; try{ localStorage.setItem(GUARDIAN_SESSION_KEY, sph); }catch(err){}
+          guardianPhone=sph; clearAdminReveal(); try{ localStorage.setItem(GUARDIAN_SESSION_KEY, sph); }catch(err){}
           ui.myChildIds=null; ui.myChildId=null; ui.guardianMode="login";
           fetchMyChildIds(function(){ if(!ui.myChildIds || !ui.myChildIds.length) autoLinkMyChildrenByPhone(sph); try{ tagGuardianForPush(); }catch(e){} scheduleCallGuardianPoll(); syncNativeDeviceFlags(); });
           toast("শিক্ষার্থী অ্যাকাউন্ট তৈরি হয়েছে — অ্যাডমিন আপনার ফোন নম্বরটি আপনার রেকর্ডে নিবন্ধিত করলেই আপনি দেখতে পাবেন" + (authUid ? "" : " (Firebase Auth চালু না থাকায় হ্যাশ-লগইনে চলছে)"));
@@ -12127,7 +12161,7 @@ document.addEventListener("submit", function(e){
             /* Log straight in (guardian-signup does the same) and show
                their own record at once — the self-link local-visibility
                trick; the durable link is pushed below. */
-            guardianPhone=rPhone; try{ localStorage.setItem(GUARDIAN_SESSION_KEY, rPhone); }catch(err){}
+            guardianPhone=rPhone; clearAdminReveal(); try{ localStorage.setItem(GUARDIAN_SESSION_KEY, rPhone); }catch(err){}
             ui.myChildIds=[sd.id]; ui.guardianIdsFetchedAt=Date.now();
             try{ localStorage.setItem(GUARDIAN_CHILDREN_KEY, JSON.stringify(ui.myChildIds)); }catch(e){}
             ui.tab="mychild"; ui.myChildId=null; ui.guardianMode="login"; ui.needsAuthRelogin=false;
