@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2125-autolink" />
+<meta name="app-version" content="20261227-2130-simpleprofile" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -3477,7 +3477,7 @@ function selfLinkStudentByNameRoll(name, className, roll, phone){
    account with a plain phone+password signup — or logs in — whose
    number is ALREADY on a student record (the admin added the record
    with that number) must see their own info at once, with NO
-   "আমার তথ্য খুঁজুন" step. Runs after fetchMyChildIds returns no
+   manual search step. Runs after fetchMyChildIds returns no
    linked child. The phone match is the credential: whoever logs in
    with this number + password owns the number, and isMyChild()
    already treats a record carrying this phone as the student's own —
@@ -3504,38 +3504,6 @@ function autoLinkMyChildrenByPhone(ph){
   });
   return ids.length;
 }
-/* Home card condition: a logged-in student who sees NO record
-   linked. In local mode the child list is computed on this
-   device, so the answer is already known; in live mode wait
-   until the child list has finished loading, so the card does
-   not flash for a student whose record is only still loading. */
-function studentSelfLinkCardNeeded(){
-  if(!isGuardian()) return false;
-  if(myChildren().length) return false;
-  if(!fbRoot && !restMode && !fbDbUrl) return true;
-  return !!ui.guardianIdsFetchedAt;
-}
-function studentSelfLinkCardHtml(){
-  return '<section class="card" style="border:2px solid var(--gold-strong);background:linear-gradient(135deg,#fef3c7,#fde68a);color:#78350f;margin-bottom:14px">'
-    + '<h2 class="sec-title" style="margin-top:0">🔍 আমার তথ্য খুঁজুন</h2>'
-    + '<p class="dim" style="margin:0 0 12px;color:#92400e">এই নম্বরের সঙ্গে এখনো কোনো তথ্য যুক্ত নেই। আপনার নাম, শ্রেণী ও রোল দিলে আপনার তথ্য খুঁজে এখানে যুক্ত হবে।</p>'
-    + '<div class="row-btns"><button type="button" class="btn gold" data-act="open-self-link">🔍 আমার তথ্য খুঁজুন</button></div></section>';
-}
-function studentSelfLinkSheetHtml(){
-  var classes = (D.classes && D.classes.length) ? D.classes : CLASSES_DEFAULT;
-  return '<div class="sheet-scrim" data-act="sheet-scrim"><div class="sheet" role="dialog" aria-label="আমার তথ্য খুঁজুন">'
-    + '<h2>🔍 আমার তথ্য খুঁজুন<button type="button" class="close-x" data-act="close-sheet" aria-label="বন্ধ করুন">'+icon("x","sm")+'</button></h2>'
-    + '<p class="dim small">আপনার নাম, শ্রেণী ও রোল হুবহু মিললে আপনার তথ্য এই নম্বরের সঙ্গে যুক্ত হবে। নাম বা রোল ভুল হলে কিছুই যুক্ত হবে না।</p>'
-    + '<form data-form="student-self-link">'
-    + '<label class="f"><span>আপনার নাম</span><input type="text" name="name" required placeholder="যেমন: মোঃ রাহিম উদ্দিন" /></label>'
-    + '<label class="f"><span>শ্রেণী</span><select name="className" required><option value="">শ্রেণী বাছুন</option>'
-    + classes.map(function(c){ return "<option>"+esc(c)+"</option>"; }).join("")
-    + '</select></label>'
-    + '<label class="f"><span>রোল</span><input type="text" name="roll" inputmode="numeric" required placeholder="যেমন: ৫" /></label>'
-    + '<div class="row-btns" style="margin-top:10px"><button type="submit" class="btn gold">তথ্য খুঁজুন</button><button type="button" class="btn ghost" data-act="close-sheet">বাতিল</button></div>'
-    + '</form></div></div>';
-}
-
 /* ---- ported: gm.js (madrasa v1.0.18, adapted) ---- */
 var GM_TEMPLATES = [
   { label:"পড়ায় পিছিয়ে", text:"আসসালামু আলাইকুম। আপনি লেখাপড়ায় কিছুটা পিছিয়ে আছে — বাড়িতে প্রতিদিন পড়ার দিকে একটু নজর দেবেন।" },
@@ -6135,7 +6103,6 @@ function render(){
   if(ui.sheet==="noticefile") html += noticeFileSheetHtml();
   if(ui.sheet==="exampdf") html += examPdfSheetHtml();
   if(ui.sheet==="change-password") html += changePasswordSheetHtml();
-  if(ui.sheet==="student-self-link") html += studentSelfLinkSheetHtml();
   if(ui.sheet==="idcard-rotate") html += idcardRotateSheetHtml();
   if(ui.callIncoming && isGuardian()) html += callIncomingHtml();
   if(ui.callScreen) html += callScreenHtml();
@@ -6278,7 +6245,6 @@ function mastheadHtml(s){
       ["teacheratt","users","শিক্ষক হাজিরা"],
       ["lessons","grad","বিষয় সমাধান"],["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]
     ];
-    if(isGuardian()) items.splice(1, 0, ["profile","grad","আমার প্রোফাইল"]);
     menu = '<button type="button" class="menu-scrim" data-act="close-menu" aria-label="মেনু বন্ধ করুন"></button>'
       + '<div class="menu-panel" role="menu"><p class="menu-head">সব অপশন এক জায়গায়</p><div class="menu-grid">'
       + items.map(function(it){ return '<button type="button" data-act="goto" data-tab="'+it[0]+'">'+icon(it[1])+" "+it[2]+"</button>"; }).join("")
@@ -6291,8 +6257,6 @@ function mastheadHtml(s){
       + (notifySupported() && Notification.permission!=="granted" ? '<button type="button" class="menu-row" data-act="notify-open">'+icon("bell")+'<span><b>নোটিফিকেশন অন করুন</b><small>জরুরি নোটিশ এলেই ফোনে জানানো হবে</small></span></button>' : "")
       + (logged ? '<button type="button" class="menu-row" data-act="goto-admin">'+icon("lock")+'<span><b>অ্যাডমিন প্যানেল</b><small>অ্যাডমিন হিসেবে লগইন করা আছে</small></span></button>' : "")
       + ((isGuardian() || isTeacher()) ? '<button type="button" class="menu-row" data-act="open-change-password">'+icon("lock")+'<span><b>🔑 পাসওয়ার্ড পরিবর্তন করুন</b><small>নতুন পাসওয়ার্ড নিজে বসান</small></span></button>' : "")
-      + (isGuardian() ? '<button type="button" class="menu-row" data-act="open-self-link">'+icon("search")+'<span><b>🔍 আমার তথ্য খুঁজুন</b><small>নাম, শ্রেণী ও রোল দিয়ে নিজের তথ্য যুক্ত করুন</small></span></button>' : "")
-      + (isGuardian() ? '<button type="button" class="menu-row" data-act="guardian-logout"><span><b>🚪 শিক্ষার্থী থেকে লগআউট</b><small>ফোন: '+esc(guardianPhone)+'</small></span></button>' : "")
       + (isTeacher() ? '<button type="button" class="menu-row" data-act="teacher-logout"><span><b>🚪 শিক্ষক থেকে লগআউট</b><small>'+esc(ui.teacherName||"শিক্ষক")+'</small></span></button>' : "")
       + (logged ? '<button type="button" class="menu-row" data-act="logout"><span><b>🚪 অ্যাডমিন থেকে লগআউট</b><small>ফোন: '+esc(sessionPhone)+'</small></span></button>' : "")
       + "</div></div>";
@@ -6316,9 +6280,8 @@ function mastheadHtml(s){
 var TABS = [["home","megaphone","নোটিশ"],["students","grad","শিক্ষার্থী"],["attendance","calcheck","হাজিরা"],["mychild","trophy","রেজাল্ট ও ফি"],["guardianmsg","chat","বার্তা"],["teachers","users","শিক্ষক"],["teachermsg","chat","শিক্ষক বার্তা"],["routine","calcheck","ক্লাস রুটিন"],["homework","grad","হোমওয়ার্ক"],["exam","trophy","পরীক্ষা"],["quiz","trophy","কুইজ প্রতিযোগিতা"],["dailyquiz","trophy","🎡 সাপ্তাহিক কুইজ"],["teacheratt","users","শিক্ষক হাজিরা"],["lessons","grad","বিষয় সমাধান"],["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]];
 function tabbarHtml(){
   var tabs = TABS.slice();
-  /* Backup route to the profile, right after নোটিশ — visible to every
-     logged-in student, admin session or not. */
-  if(isGuardian()) tabs.splice(1, 0, ["profile","grad","আমার প্রোফাইল"]);
+  /* No profile tab: profile opens ONLY from the small round photo
+     circle in the top corner (owner order 27 Dec). */
   if(isAdmin()) tabs.push(["admin","lock","অ্যাডমিন"]);
   return '<nav class="tabs" aria-label="প্রধান মেনু"><div class="wrap tabs-in">'
     + tabs.map(function(t){
@@ -6358,29 +6321,6 @@ function photoStripHtml(s){
      keeps the slide speed about steady (~30px/s). */
   var dur = Math.max(12, Math.round((360 + items.length*74)/30)); /* 74 = item width (56) + gap (18) */
   return '<div class="strip-outer" aria-label="ছবির সারি"><div class="strip-track" style="--strip-dur:'+dur+'s">'+one+"</div></div>";
-}
-
-function guardianEntryHtml(){
-  /* Front-of-home guardian card: a logged-in guardian sees their own info
-     (linked children + logout) here. Admins and teachers are already
-     logged in, so they get NOTHING here — the Login / Sign up prompt used
-     to sit below the notice board for them, but nobody signs up from
-     inside the app: people sign up and log in ONCE at the entry gate
-     outside, then come in. The prompt was dead weight on the home screen,
-     so it is gone. (homeHtml only ever renders for a logged-in user —
-     render() sends everyone else to the entry gate.) */
-  if(isGuardian()){
-    if(typeof refreshMyChildIdsIfStale==="function") refreshMyChildIdsIfStale();
-    if((ui.myChildIds===null || ui.myChildIds===undefined) && !ui.guardianIdsLoading) fetchMyChildIds();
-    var kids = myChildren();
-    var names = kids.length ? kids.map(function(s){ return esc(s.name) + (s.roll ? " (রোল " + esc(s.roll) + ")" : ""); }).join(", ") : "";
-    return '<section class="card" style="border:2px solid var(--accent);margin-bottom:14px">'
-      + '<h2 class="sec-title" style="margin-top:0">' + icon("trophy") + ' আমার তথ্য</h2>'
-      + '<p class="dim" style="margin:0 0 12px">ফোন: ' + esc(guardianPhone) + (names ? " — " + names : " — আপনার তথ্য লোড হচ্ছে…") + '</p>'
-      + '<div class="row-btns"><button type="button" class="btn" data-act="goto" data-tab="mychild">আমার তথ্য দেখুন</button>'
-      + '<button type="button" class="btn ghost" data-act="guardian-logout">লগআউট</button></div></section>';
-  }
-  return "";
 }
 
 function homeHtml(s){
@@ -6466,8 +6406,13 @@ function homeHtml(s){
         + '</div></div>';
     }
   }
-  html += guardianEntryHtml();
-  if(studentSelfLinkCardNeeded()) html += studentSelfLinkCardHtml();
+  /* No info/search boxes on home (owner order 27 Dec): profile lives
+     ONLY behind the small round photo circle in the top corner.
+     Auto-link runs silently in the background. */
+  if(isGuardian()){
+    if(typeof refreshMyChildIdsIfStale==="function") refreshMyChildIdsIfStale();
+    if((ui.myChildIds===null || ui.myChildIds===undefined) && !ui.guardianIdsLoading) fetchMyChildIds();
+  }
   var visNotices = visibleNotices();
   if(!visNotices.length){
     html += '<div class="card empty">এখনো কোনো নোটিশ দেওয়া হয়নি।<br/>অ্যাডমিন নোটিশ দিলে এখানে দেখা যাবে।</div>';
@@ -6691,6 +6636,11 @@ function studentDetailHtml(st){
    Resolves the logged-in student's own record directly (linked ids
    in any shape, or phone match), so it works right after
    registration and even when an admin session coexists. */
+function profileLogoutHtml(){
+  return '<section class="card" style="margin-top:14px;text-align:center">'
+    + '<p class="dim small" style="margin:0 0 10px">ফোন: '+esc(guardianPhone)+'</p>'
+    + '<button type="button" class="btn ghost" data-act="guardian-logout">🚪 লগআউট করুন</button></section>';
+}
 function myProfileHtml(){
   var html = '<h2 class="sec-title">'+icon("grad")+' আমার প্রোফাইল</h2>';
   if(!isGuardian()){
@@ -6712,12 +6662,21 @@ function myProfileHtml(){
     ui._profileLinkRetryPhone = guardianPhone;
     ui.myChildIds = null; ui.guardianIdsFetchedAt = 0;
     fetchMyChildIds();
-    return html + '<div class="card empty">আপনার প্রোফাইল লোড হচ্ছে… একটু অপেক্ষা করুন।</div>';
+    return html + '<div class="card empty">আপনার প্রোফাইল লোড হচ্ছে… একটু অপেক্ষা করুন।</div>' + profileLogoutHtml();
   }
   if(!kids.length){
     if(ui.guardianIdsLoading || !ui.guardianIdsFetchedAt)
-      return html + '<div class="card empty">আপনার প্রোফাইল লোড হচ্ছে… একটু অপেক্ষা করুন।</div>';
-    return html + '<div class="card empty">এই ফোন নম্বরের সঙ্গে এখনো কোনো শিক্ষার্থীর তথ্য যুক্ত হয়নি।<br/>নাম, শ্রেণী ও রোল দিয়ে নিজের তথ্য যুক্ত করুন — তারপর এখানেই আপনার প্রোফাইল দেখা যাবে।<br/><br/><button type="button" class="btn gold" data-act="open-self-link">🔍 আমার তথ্য খুঁজুন</button></div>';
+      return html + '<div class="card empty">আপনার প্রোফাইল লোড হচ্ছে… একটু অপেক্ষা করুন।</div>' + profileLogoutHtml();
+    var _classes = (D.classes && D.classes.length) ? D.classes : CLASSES_DEFAULT;
+    return html + '<section class="card"><p class="dim small" style="margin-top:0">আপনার নাম, শ্রেণী ও রোল দিন — আপনার সব তথ্য এই প্রোফাইলেই যুক্ত হয়ে যাবে।</p>'
+      + '<form data-form="student-self-link">'
+      + '<label class="f"><span>আপনার নাম</span><input type="text" name="name" required placeholder="যেমন: মোঃ রাহিম উদ্দিন" /></label>'
+      + '<label class="f"><span>শ্রেণী</span><select name="className" required><option value="">শ্রেণী বাছুন</option>'
+      + _classes.map(function(c){ return "<option>"+esc(c)+"</option>"; }).join("")
+      + '</select></label>'
+      + '<label class="f"><span>রোল</span><input type="text" name="roll" inputmode="numeric" required placeholder="যেমন: ৫" /></label>'
+      + '<div class="row-btns" style="margin-top:10px"><button type="submit" class="btn gold">প্রোফাইল যুক্ত করুন</button></div>'
+      + '</form></section>' + profileLogoutHtml();
   }
   var me = null;
   if(ui.myChildId) me = kids.filter(function(x){ return String(x.id)===String(ui.myChildId); })[0] || null;
@@ -6728,11 +6687,11 @@ function myProfileHtml(){
         + (safeImg(x.photo)?'<img src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
         + "<span><b>"+esc(x.name)+"</b><small>রোল: "+esc(bnNum(Number(x.roll)||x.roll))+" • শ্রেণী: "+esc(x.className)+"</small></span>"
         + '<span class="chev">'+icon("chev")+"</span></button>";
-    }).join("");
+    }).join("") + profileLogoutHtml();
   }
   ui.myChildId = me.id;
   if((fbRoot || restMode) && String(ui.childDataId)!==String(me.id)) loadChildData(me.id);
-  return html + studentDetailHtml(me);
+  return html + studentDetailHtml(me) + profileLogoutHtml();
 }
 
 /* Guardian-only private view: pick the class, then find the child by
@@ -6759,9 +6718,8 @@ function myChildHtml(){
   if(!isGuardian() && !isAdmin()) return guardianLoginHtml();
   if(isGuardian() && typeof refreshMyChildIdsIfStale==="function") refreshMyChildIdsIfStale();
   if(isGuardian() && (ui.myChildIds===null || ui.myChildIds===undefined) && !ui.guardianIdsLoading) fetchMyChildIds();
-  var html = '<h2 class="sec-title">'+icon("trophy")+" আমার তথ্য</h2>";
+  var html = '<h2 class="sec-title">'+icon("trophy")+" রেজাল্ট ও ফি</h2>";
   if(isGuardian()){
-    html += '<div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:160px"><b>শিক্ষার্থী লগইন করা আছে</b><div class="dim small">ফোন: '+esc(guardianPhone)+' — নিচে শুধু আপনি(দের) দেখা যাচ্ছে।</div></div><button type="button" class="btn ghost small" data-act="guardian-logout">লগআউট</button></div>';
   }
   html += '<p class="dim small" style="margin:0 0 10px">রেজাল্ট, ফি ও হাজিরা ব্যক্তিগত তথ্য — একজন শিক্ষার্থী শুধু নিজেরটাই দেখতে পারবে, অন্য কারো নয়। নিচের তালিকায় শুধু আপনার তথ্য আছে; নাম বা রোল দিয়ে খুঁজতে পারবেন।</p>';
   html += '<div class="filter-row"><select data-change="mychild-class" aria-label="শ্রেণী বেছে নিন">'
@@ -11619,7 +11577,6 @@ document.addEventListener("click", function(e){
     render();
   }
   else if(act==="open-change-password"){ ui.sheet="change-password"; ui.menuOpen=false; render(); }
-  else if(act==="open-self-link"){ ui.sheet="student-self-link"; ui.menuOpen=false; render(); }
   else if(act==="apk-download"){
     /* Mark this version seen ONLY when the download link itself is
        tapped — a guardian who only opened the sheet (or the menu) must
@@ -11965,7 +11922,7 @@ function handlePhotoAttachFile(file){
    synchronous camera capture can use the exact same path.) */
 function applyPickedPhotoUrl(kind, url){
   if(kind==="myphoto"){
-    var _st=D.students.filter(function(x){ return x.id===ui.myChildId; })[0];
+    var _st=D.students.filter(function(x){ return String(x.id)===String(ui.myChildId); })[0];
     if(!_st || !isMyChild(_st)){ toast("আগে নিজের প্রোফাইল খুলুন"); return; }
     _st.photo=url; render(); toastAfter(pushOwnStudentPhoto(_st), "আপনার প্রোফাইল ছবি সংরক্ষণ হয়েছে"); return;
   }
@@ -12598,7 +12555,7 @@ document.addEventListener("submit", function(e){
        ambiguous match links NOTHING. */
     if(!isGuardian()){ toast("শুধু শিক্ষার্থী নিজের তথ্য যুক্ত করতে পারেন"); return; }
     var slRes = selfLinkStudentByNameRoll(v("name"), v("className"), v("roll"), guardianPhone);
-    if(slRes==="linked"){ render(); toastAfter([save(), ui._selfLinkWrite], "তথ্য যুক্ত হয়েছে"); }
+    if(slRes==="linked"){ ui.sheet=null; ui.tab="profile"; render(); toastAfter([save(), ui._selfLinkWrite], "তথ্য যুক্ত হয়েছে"); }
     else if(slRes==="not-found") toast("তথ্য পাওয়া যায়নি — নাম, শ্রেণী ও রোল আবার দেখে দিন, অথবা অ্যাডমিনের সাথে যোগাযোগ করুন");
     else if(slRes==="ambiguous") toast("একাধিক মিল পাওয়া গেছে — অ্যাডমিনের সাথে যোগাযোগ করুন");
     else if(slRes==="already") toast("এই তথ্যটি ইতিমধ্যে আপনার সাথে যুক্ত আছে");
