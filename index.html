@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2215-adminnotify" />
+<meta name="app-version" content="20261227-2230-statusautofill" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -486,6 +486,9 @@ var AUTH_ACTIVE_KEY = "school-fb-auth-active";
 var GUARDIAN_SESSION_KEY = "school-guardian-session";
 var GUARDIAN_CHILDREN_KEY = "school-guardian-children";
 var MY_PROFILE_KEY = "school-my-profile";
+var LAST_LOGIN_PHONE_KEY = "school-last-login-phone"; /* phone only — password is NEVER stored */
+function lastLoginPhone(){ try{ return localStorage.getItem(LAST_LOGIN_PHONE_KEY)||""; }catch(e){ return ""; } }
+function rememberLoginPhone(ph){ try{ if(ph) localStorage.setItem(LAST_LOGIN_PHONE_KEY, String(ph)); }catch(e){} }
 /* Built-in default Firebase config (project: school-app) — the app
    connects in live mode on first open on every device, with no manual
    config entry needed. An admin can still override it from Settings,
@@ -2687,6 +2690,15 @@ function studentApprovalStatus(st){
   var v = st && st.approvalStatus;
   return (v==="pending" || v==="rejected") ? v : "approved";
 }
+function accountStatusBadgeHtml(st){
+  var v = studentApprovalStatus(st);
+  var txt = v==="pending" ? "⏳ পেন্ডিং — অ্যাডমিনের অনুমোদনের অপেক্ষায়"
+    : v==="rejected" ? "🚫 অ্যাকাউন্ট অনুমোদিত হয়নি — স্কুলে যোগাযোগ করুন"
+    : "✅ ভেরিফাইড অ্যাকাউন্ট";
+  var bg = v==="pending" ? "#fef3c7" : v==="rejected" ? "#fee2e2" : "#dcfce7";
+  var fg = v==="pending" ? "#92400e" : v==="rejected" ? "#991b1b" : "#166534";
+  return '<span style="display:inline-block;padding:5px 12px;border-radius:999px;background:'+bg+';color:'+fg+';font-weight:700;font-size:13px;margin:4px 0">'+txt+'</span>';
+}
 function myApprovalState(){
   if(!guardianPhone || isAdmin() || isTeacher()) return "approved";
   var kids = ownStudentRecords();
@@ -2708,6 +2720,7 @@ function approvalGateHtml(state){
     + '<div style="font-size:44px;margin-bottom:8px">'+(state==="pending"?"⏳":"🚫")+'</div>'
     + '<h2 class="sec-title" style="justify-content:center">'+head+'</h2>'
     + (name ? '<p style="margin:0 0 6px"><b>'+esc(name)+'</b>'+(me.className?' • '+esc(me.className):"")+(me.roll?' • রোল: '+esc(bnNum(Number(me.roll)||me.roll)):"")+'</p>' : "")
+    + '<p style="margin:0 0 8px">'+accountStatusBadgeHtml(me)+'</p>'
     + '<p class="dim" style="margin:0 auto 14px;max-width:420px">'+body+'</p>'
     + '<button type="button" class="btn gold" data-act="refresh">🔄 আবার দেখুন</button>'
     + '</section>'
@@ -6973,8 +6986,10 @@ function studentProfileCardHtml(st, myFees, myRes, childLoading){
     + '<div class="pid-top">'
     + (safeImg(st.photo) ? '<img class="pid-photo" src="'+safeImg(st.photo)+'" alt="আমার ছবি" />' : '<div class="pid-photo-fallback">🎓</div>')
     + '<div style="min-width:0"><span class="pid-id">আইডি: '+esc(studentDisplayId(st))+'</span><h3>'+esc(dName)+'</h3>'
-    + '<div style="opacity:.92;font-size:14px">'+esc(dClass)+(st.section?" • "+esc(st.section):"")+' • রোল: '+esc(bnNum(Number(dRoll)||dRoll))+'</div></div></div>'
+    + '<div style="opacity:.92;font-size:14px">'+esc(dClass)+(st.section?" • "+esc(st.section):"")+' • রোল: '+esc(bnNum(Number(dRoll)||dRoll))+'</div>'
+    + '<div>'+accountStatusBadgeHtml(st)+'</div></div></div>'
     + '<div class="profile-rows">'
+    + row("🔐 অ্যাকাউন্টের অবস্থা", accountStatusBadgeHtml(st))
     + row("🪪 শিক্ষার্থী আইডি", "<b>"+esc(studentDisplayId(st))+"</b>")
     + row("👤 নাম", esc(dName))
     + row("🏫 শ্রেণী", esc(dClass))
@@ -7121,7 +7136,7 @@ function myProfileHtml(){
     return html + '<p class="dim small">কার প্রোফাইল দেখবেন বেছে নিন:</p>' + kids.map(function(x){
       return '<button type="button" class="person" data-act="profile-open" data-id="'+esc(x.id)+'">'
         + (safeImg(x.photo)?'<img src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
-        + "<span><b>"+esc(x.name)+"</b><small>রোল: "+esc(bnNum(Number(x.roll)||x.roll))+" • শ্রেণী: "+esc(x.className)+"</small></span>"
+        + "<span><b>"+esc(x.name)+"</b><small>রোল: "+esc(bnNum(Number(x.roll)||x.roll))+" • শ্রেণী: "+esc(x.className)+"</small>"+accountStatusBadgeHtml(x)+"</span>"
         + '<span class="chev">'+icon("chev")+"</span></button>";
     }).join("") + profileLogoutHtml();
   }
@@ -8209,15 +8224,15 @@ function studentRegisterHtml(){
   var classes = (D.classes && D.classes.length) ? D.classes : CLASSES_DEFAULT;
   return '<section class="card"><h2 class="sec-title">'+icon("grad")+' নতুন শিক্ষার্থী — নিজে রেজিস্ট্রেশন করো</h2>'
     + '<p class="dim small">নিজের নাম, শ্রেণী, রোল আর ফোন নম্বর দিন — রেজিস্ট্রেশন হলেই আপনার হাজিরা, রেজাল্ট ও ফি দেখতে পাবেন। একই শ্রেণীতে একই রোল থাকলে, বা এই ফোনে অ্যাকাউন্ট থাকলে, রেজিস্ট্রেশন হবে না।</p>'
-    + '<form data-form="student-register">'
+    + '<form data-form="student-register" method="post" autocomplete="on">'
     + '<label class="f"><span>আপনার নাম</span><input type="text" name="name" required placeholder="যেমন: মোঃ রাহিম উদ্দিন" aria-label="আপনার নাম" /></label>'
     + '<label class="f"><span>শ্রেণী</span><select name="className" required aria-label="শ্রেণী"><option value="">শ্রেণী বাছুন</option>'
     + classes.map(function(c){ return "<option>"+esc(c)+"</option>"; }).join("")
     + '</select></label>'
     + '<label class="f"><span>রোল নম্বর</span><input type="text" name="roll" inputmode="numeric" required placeholder="যেমন: ৫" aria-label="রোল নম্বর" /></label>'
     + '<label class="f"><span>বিভাগ / শাখা (ঐচ্ছিক)</span><input type="text" name="section" placeholder="যেমন: ক" aria-label="বিভাগ / শাখা" /></label>'
-    + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="phone" required placeholder="01XXXXXXXXX" aria-label="ফোন নম্বর" /></label>'
-    + '<label class="f"><span>পাসওয়ার্ড (অন্তত ৪ অক্ষর)</span><span class="pw-wrap"><input type="password" name="password" required aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
+    + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="username" id="student-register-phone" autocomplete="username" inputmode="tel" required placeholder="01XXXXXXXXX" aria-label="ফোন নম্বর" /></label>'
+    + '<label class="f"><span>পাসওয়ার্ড (অন্তত ৪ অক্ষর)</span><span class="pw-wrap"><input type="password" name="password" id="student-register-password" autocomplete="new-password" required aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
     + '<label class="f"><span>পাসওয়ার্ড আবার দিন</span><span class="pw-wrap"><input type="password" name="password2" required aria-label="পাসওয়ার্ড আবার দিন" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
     + '<button type="submit" class="btn wide">রেজিস্ট্রেশন করুন</button></form>'
     + '<p style="text-align:center;margin:12px 0 0"><button type="button" class="mini-btn" data-act="guardian-mode" data-mode="login">অ্যাকাউন্ট আছেই — লগইন করুন</button></p></section>';
@@ -8244,9 +8259,9 @@ function guardianLoginHtml(){
     html += studentRegisterHtml();
   } else {
     html += '<section class="card"><h2 class="sec-title">'+icon("lock")+' শিক্ষার্থী লগইন</h2>'
-      + '<form data-form="guardian-login">'
-      + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="phone" required / aria-label="ফোন নম্বর" /></label>'
-      + '<label class="f"><span>পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="password" required / aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
+      + '<form data-form="guardian-login" method="post" autocomplete="on">'
+      + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="username" id="student-login-phone" autocomplete="username" inputmode="tel" required value="'+esc(lastLoginPhone())+'" aria-label="ফোন নম্বর" /></label>'
+      + '<label class="f"><span>পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="password" id="student-login-password" autocomplete="current-password" required aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
       + '<button type="submit" class="btn wide">লগইন করুন</button></form>'
       + '<div style="margin:14px 0 4px;padding:12px;border:2px solid var(--gold-strong);border-radius:12px;background:linear-gradient(135deg,#fef3c7,#fde68a);text-align:center"><p style="margin:0 0 8px;font-weight:700;color:#78350f">🆕 নতুন শিক্ষার্থী? নাম, শ্রেণী, রোল আর ফোন নম্বর দিলেই একসাথে অ্যাকাউন্ট আর তথ্য তৈরি হবে — আলাদা করে কিছু করতে হবে না।</p><button type="button" class="btn gold wide" data-act="guardian-mode" data-mode="register">🎓 নতুন শিক্ষার্থী — নিজে রেজিস্ট্রেশন করো</button></div>'
       + '<p style="text-align:center;margin:12px 0 0"><button type="button" class="mini-btn" data-act="guardian-forgot">পাসওয়ার্ড ভুলে গেছেন?</button></p>' + '<p class="dim small" style="text-align:center;margin:8px 0 0">ইমেইল দিয়ে সাইন আপ করে থাকলে ইমেইলে রিসেট লিংক যাবে। ইমেইল না দিয়ে থাকলে অ্যাডমিনকে বলুন পাসওয়ার্ড রিসেট করে দিতে।</p></section>';
@@ -8294,9 +8309,9 @@ function teacherLoginHtml(){
       + '<p style="text-align:center;margin:12px 0 0"><button type="button" class="mini-btn" data-act="teacher-mode" data-mode="login">অ্যাকাউন্ট আছেই — লগইন করুন</button></p></section>';
   } else {
     html += '<section class="card"><h2 class="sec-title">'+icon("lock")+' শিক্ষক লগইন</h2>'
-      + '<form data-form="teacher-login">'
-      + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="phone" required / aria-label="ফোন নম্বর" /></label>'
-      + '<label class="f"><span>পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="password" required / aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
+      + '<form data-form="teacher-login" method="post" autocomplete="on">'
+      + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="username" id="teacher-login-phone" autocomplete="username" inputmode="tel" required value="'+esc(lastLoginPhone())+'" aria-label="ফোন নম্বর" /></label>'
+      + '<label class="f"><span>পাসওয়ার্ড</span><span class="pw-wrap"><input type="password" name="password" id="teacher-login-password" autocomplete="current-password" required aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
       + '<button type="submit" class="btn wide">লগইন করুন</button></form>'
       + '<p style="text-align:center;margin:12px 0 0"><button type="button" class="mini-btn" data-act="teacher-mode" data-mode="signup">নতুন অ্যাকাউন্ট খুলুন (সাইন আপ)</button></p>'
       + '<p class="dim small" style="text-align:center;margin:8px 0 0">পাসওয়ার্ড ভুলে গেলে অ্যাডমিনকে বলুন রিসেট করে দিতে।</p></section>';
@@ -12693,10 +12708,10 @@ document.addEventListener("submit", function(e){
     });
   }
   else if(kind==="guardian-login"){
-    var gph=normPhone(v("phone")), gpw=v("password");
+    var gph=normPhone(v("username")||v("phone")), gpw=v("password");
     if(!gph || !gpw){ toast("ফোন নম্বর ও পাসওয়ার্ড দিন"); return; }
     var finishGuardianLogin = function(acc){
-      guardianPhone=gph; clearAdminReveal(); try{ localStorage.setItem(GUARDIAN_SESSION_KEY, gph); }catch(err){}
+      guardianPhone=gph; clearAdminReveal(); rememberLoginPhone(gph); try{ localStorage.setItem(GUARDIAN_SESSION_KEY, gph); }catch(err){}
       ui._profileFetchedPhone = "";
       if(acc) saveMyProfileLocal({ name:acc.profileName||"", className:acc.profileClass||"", roll:acc.profileRoll||"", section:acc.profileSection||"", email:acc.email||"", photo:acc.profilePhoto||"" });
       ui.tab="mychild"; ui.myChildIds=null; ui.myChildId=null; ui.needsAuthRelogin=false;
@@ -12799,7 +12814,7 @@ document.addEventListener("submit", function(e){
        (guardian-signup shape). Nothing here touches the admin form,
        existing students, or the login flow. */
     var rName=v("name"), rClass=v("className"), rRoll=v("roll"), rSection=v("section");
-    var rPhone=normPhone(v("phone")), rPw=v("password"), rPw2=v("password2");
+    var rPhone=normPhone(v("username")||v("phone")), rPw=v("password"), rPw2=v("password2");
     var rErr=studentRegisterValidate(rName, rClass, rRoll, rPhone, rPw, rPw2);
     if(rErr){ toast(rErr); return; }
     var rDup=studentRegisterFindDuplicateRoll(rClass, rRoll);
@@ -12831,7 +12846,7 @@ document.addEventListener("submit", function(e){
             /* Log straight in (guardian-signup does the same) and show
                their own record at once — the self-link local-visibility
                trick; the durable link is pushed below. */
-            guardianPhone=rPhone; clearAdminReveal(); try{ localStorage.setItem(GUARDIAN_SESSION_KEY, rPhone); }catch(err){}
+            guardianPhone=rPhone; clearAdminReveal(); rememberLoginPhone(rPhone); try{ localStorage.setItem(GUARDIAN_SESSION_KEY, rPhone); }catch(err){}
             ui._profileFetchedPhone = rPhone;
             saveMyProfileLocal({ name:rName, className:rClass, roll:String(rRoll).trim(), section:rSection||"", email:"", photo:"" });
             ui.myChildIds=[sd.id]; ui.guardianIdsFetchedAt=Date.now();
@@ -13395,7 +13410,7 @@ document.addEventListener("submit", function(e){
     render(); toastAfter(replyWrite, "আপনার উত্তর পাঠানো হয়েছে");
   }
   else if(kind==="teacher-login"){
-    var tph=normPhone(v("phone")), tpw=v("password");
+    var tph=normPhone(v("username")||v("phone")), tpw=v("password");
     if(!tph || !tpw){ toast("ফোন নম্বর ও পাসওয়ার্ড দিন"); return; }
     loadTeacherAccount(tph, function(acc){
       if(!acc){ toast("এই ফোন নম্বরে কোনো শিক্ষক অ্যাকাউন্ট পাওয়া যায়নি — আগে সাইন আপ করুন, আর অ্যাডমিন আপনার প্রোফাইলে এই ফোন নম্বর দিয়েছেন কিনা দেখুন"); return; }
