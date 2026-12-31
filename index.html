@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2350-noticepush" />
+<meta name="app-version" content="20261231-2355-classteacher" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1363,7 +1363,7 @@ function defaultData(){
     opinions:[], lessons:[], complaints:[], teacherMessages:[], guardianMessages:{}, calls:{}, meetings:[], deletionRequests:[],
     routines:[], homework:[], exams:[], teacherLeaves:[], teacherAttendance:{}, cctvLink:"",
     quizzes:[], quizAttempts:[],
-    admins:[], guardians:[], teacherAccounts:[], adminUids:{}
+    admins:[], guardians:[], teacherAccounts:[], adminUids:{}, classTeacherReset:{}, teacherTombstones:{}
   };
 }
 
@@ -1980,6 +1980,14 @@ function mergeFreshData(freshPub, freshPriv){
         : c==="teachers" ? ["phone"] : [];
       D[c] = mergeCollection(D[c], freshPub[c], bp[c], preserve);
     });
+    /* Teacher tombstones: union, then drop tombstoned teachers so a
+       stale copy can never resurrect a removed teacher. */
+    var _tomb = {};
+    [D.teacherTombstones||{}, freshPub.teacherTombstones||{}].forEach(function(m){
+      Object.keys(m).forEach(function(k){ if(!_tomb[k] || String(m[k])>String(_tomb[k])) _tomb[k]=m[k]; });
+    });
+    D.teacherTombstones = _tomb;
+    D.teachers = (D.teachers||[]).filter(function(t){ return !_tomb[String(t.id)]; });
     D.attendance = mergeKeyMap(D.attendance, freshPub.attendance, bp.attendance);
     D.attendanceBy = mergeKeyMap(D.attendanceBy, freshPub.attendanceBy, bp.attendanceBy);
     if(Array.isArray(freshPub.classes)){
@@ -2340,6 +2348,7 @@ function applyPublicSnapshot(val, fromRest){
       var sp = keepStudentPrivate["s_"+s.id] || (sessionPhone ? legacy : null);
       if(sp){ s.fatherName=sp.fatherName||""; s.motherName=sp.motherName||""; s.idNumber=sp.idNumber||""; } });
     D.teachers.forEach(function(t){ delete t.phone; if(keepPhones["t_"+t.id]) t.phone = keepPhones["t_"+t.id]; });
+    try{ refreshTeacherSessionFromRecord(); }catch(e){} /* admin teacher edit reaches teacher phone */
     maybeNotifyNewUrgent(D.notices);
     maybeNotifyNewPending();
     try{ maybeNotifyNewAdminItems(); }catch(e){}
@@ -2967,7 +2976,12 @@ function registerTeacherUid(){
   /* After teacher Firebase Auth sign-in, register this UID as a
      teacher (rules verify the phone against teacherProfiles). */
   if(!fbAuthUser || !fbAuthUser.uid || !teacherPhone) return;
+  /* Preserve any class-teacher claim already on this record — a
+     plain {phone, at} set() on every login would wipe claimedClass
+     (ক্লাস টিচার, 31 Dec). */
+  var _prev = (typeof ctClaims!=="undefined" && ctClaims && ctClaims[fbAuthUser.uid]) || {};
   var payload={ phone: teacherPhone, at:new Date().toISOString() };
+  if(_prev.claimedClass){ payload.claimedClass=_prev.claimedClass; payload.claimedAt=_prev.claimedAt||""; payload.teacherName=_prev.teacherName||""; }
   if(fbRoot && !restMode){ try{ fbRoot.child("teacherUids").child(fbAuthUser.uid).set(payload).catch(function(){}); }catch(e){} }
   else if(restMode && fbDbUrl){ restPut("teacherUids/" + fbAuthUser.uid, payload).catch(function(){}); }
 }
@@ -3397,7 +3411,7 @@ function syncTeacherProfiles(){
   (D.teachers||[]).forEach(function(t){
     var ph = normPhone(t.phone||"");
     if(!ph) return;
-    var prof = { phone:ph, teacherId:t.id, name:t.name||"শিক্ষক", classTaken:t.classTaken||"", classes:teacherClassesOf(t), subjects:teacherSubjectsOf(t) };
+    var prof = { phone:ph, teacherId:t.id, name:t.name||"শিক্ষক", classTaken:t.classTaken||"", classes:teacherClassesOf(t), subjects:teacherSubjectsOf(t), claimedClass:t.claimedClass||"" };
     var sig = ""; try{ sig = stableSig(prof); }catch(e){}
     if(teacherProfileSigs[ph]===sig) return; teacherProfileSigs[ph] = sig;
     if(restMode && fbDbUrl){ restPut("teacherProfiles/"+ph, prof).catch(function(){}); }
@@ -3405,6 +3419,7 @@ function syncTeacherProfiles(){
   });
 }
 function mergeRootTeacherAccounts(){
+  try{ fetchClassTeacherClaims(false); }catch(e){} /* admin mirror of ক্লাস টিচার claims */
   if(!isAdmin() || teacherRootLoaded) return; teacherRootLoaded = true;
   if(!Array.isArray(D.teacherAccounts)) D.teacherAccounts = [];
   var merge = function(val){
@@ -3418,6 +3433,20 @@ function mergeRootTeacherAccounts(){
   if(fbRoot){ fbRoot.child("teacherAccounts").once("value").then(function(snap){ merge(snap.val()); }).catch(function(){}); return; }
 }
 function fetchTeacherPrivateData(done){
+  try{ fetchClassTeacherClaims(false); }catch(e){}
+  /* Instant removal: if the admin deleted this teacher, the profile
+     is gone — end the session on this phone. Only on a CONFIRMED
+     null (never on a network error). */
+  try{
+    if(isTeacher() && teacherPhone && !isAdmin()){
+      loadTeacherProfile(teacherPhone, function(prof, profErr){
+        if(!profErr && !prof && (D.teachers||[]).length && !teacherRecordForSession()){
+          clearTeacherSession(); render();
+          toast("আপনার শিক্ষক অ্যাকাউন্ট সরিয়ে দেওয়া হয়েছে — অ্যাডমিনের সঙ্গে যোগাযোগ করুন");
+        }
+      });
+    }
+  }catch(e){}
   /* A password-logged-in teacher's own view of the private teacher
      data (messages, teacher attendance, leaves) — fetched over REST
      per child, never the whole private node (which also holds admin
@@ -3643,7 +3672,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 25, versionName: "1.0.24", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 26, versionName: "1.0.25", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -7126,7 +7155,7 @@ function mainContentHtml(s){
   /* Pending/rejected self-registered students see ONLY the approval
      screen (photo add + logout) — no student data until accepted. */
   var _appr = (typeof myApprovalState==="function") ? myApprovalState() : "approved";
-  if(_appr!=="approved" && ui.tab!=="admin" && ui.tab!=="guardianmsg" && ui.tab!=="complaints") return approvalGateHtml(_appr); /* বার্তা/অভিযোগ pending ছাত্রেরও খোলা — admin-এর সঙ্গে যোগাযোগ আটকানো যাবে না (31 Dec) */
+  if(_appr!=="approved" && ui.tab!=="admin" && ui.tab!=="guardianmsg" && ui.tab!=="complaints" && ui.tab!=="classteacher") return approvalGateHtml(_appr); /* বার্তা/অভিযোগ pending ছাত্রেরও খোলা — admin-এর সঙ্গে যোগাযোগ আটকানো যাবে না (31 Dec) */
   /* A render error in one tab must NEVER leave the previous tab's
      page on screen under the new tab's highlight (31 Dec: বার্তা tab
      lit, রেজাল্ট page still showing — help-bot definitions had been
@@ -7138,6 +7167,7 @@ function mainContentHtml(s){
   else if(ui.tab==="profile") html += myProfileHtml();
   else if(ui.tab==="mychild") html += myChildHtml();
   else if(ui.tab==="guardianmsg") html += guardianMessagesTabHtml();
+  else if(ui.tab==="classteacher") html += classTeacherTabHtml();
   else if(ui.tab==="teachers") html += teachersHtml(s);
   else if(ui.tab==="teachermsg") html += teacherMessagesHtml();
   else if(ui.tab==="routine") html += routineHtml();
@@ -7215,7 +7245,7 @@ function mastheadHtml(s){
   if(ui.menuOpen){
     var items = [
       ["home","megaphone","নোটিশ"],["students","grad","শিক্ষার্থী"],
-      ["attendance","calcheck","হাজিরা"],["mychild","trophy","রেজাল্ট ও ফি"],["guardianmsg","chat","বার্তা"],["teachers","users","শিক্ষক"],
+      ["attendance","calcheck","হাজিরা"],["mychild","trophy","রেজাল্ট ও ফি"],["guardianmsg","chat","বার্তা"],["classteacher","users","ক্লাস টিচার"],["teachers","users","শিক্ষক"],
       ["teachermsg","chat","শিক্ষক বার্তা"],
       ["routine","calcheck","ক্লাস রুটিন"],["homework","grad","হোমওয়ার্ক"],["exam","trophy","পরীক্ষা"],
       ["quiz","trophy","কুইজ প্রতিযোগিতা"],
@@ -7255,7 +7285,7 @@ function mastheadHtml(s){
     + "</div></div></header>";
 }
 
-var TABS = [["home","megaphone","নোটিশ"],["students","grad","শিক্ষার্থী"],["attendance","calcheck","হাজিরা"],["mychild","trophy","রেজাল্ট ও ফি"],["guardianmsg","chat","বার্তা"],["teachers","users","শিক্ষক"],["teachermsg","chat","শিক্ষক বার্তা"],["routine","calcheck","ক্লাস রুটিন"],["homework","grad","হোমওয়ার্ক"],["exam","trophy","পরীক্ষা"],["quiz","trophy","কুইজ প্রতিযোগিতা"],["dailyquiz","trophy","🎡 সাপ্তাহিক কুইজ"],["teacheratt","users","শিক্ষক হাজিরা"],["lessons","grad","বিষয় সমাধান"],["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]];
+var TABS = [["home","megaphone","নোটিশ"],["students","grad","শিক্ষার্থী"],["attendance","calcheck","হাজিরা"],["mychild","trophy","রেজাল্ট ও ফি"],["guardianmsg","chat","বার্তা"],["classteacher","users","ক্লাস টিচার"],["teachers","users","শিক্ষক"],["teachermsg","chat","শিক্ষক বার্তা"],["routine","calcheck","ক্লাস রুটিন"],["homework","grad","হোমওয়ার্ক"],["exam","trophy","পরীক্ষা"],["quiz","trophy","কুইজ প্রতিযোগিতা"],["dailyquiz","trophy","🎡 সাপ্তাহিক কুইজ"],["teacheratt","users","শিক্ষক হাজিরা"],["lessons","grad","বিষয় সমাধান"],["opinions","chat","মতামত"],["complaints","inbox","অভিযোগ"],["privacy","shield","প্রাইভেসি পলিসি"]];
 function tabbarHtml(){
   var tabs = TABS.slice();
   /* No profile tab: profile opens ONLY from the small round photo
@@ -7288,7 +7318,8 @@ function photoStripHtml(s){
   var items = [];
   if(s.founderPhoto) items.push({img:s.founderPhoto, name:s.founderName||"প্রতিষ্ঠাতা", sub:s.founderTitle||"প্রতিষ্ঠাতা"});
   D.teachers.forEach(function(t){ if(t.photo) items.push({img:t.photo, name:t.name, sub:teacherListSubHtml(t)}); });
-  ((isGuardian() && !isAdmin() && !isTeacher()) ? myChildren() : D.students)
+  ((isGuardian() && !isAdmin() && !isTeacher()) ? myChildren()
+    : ((isTeacher() && !isAdmin()) ? D.students.filter(function(x){ var _cc=ctMyClass(); return _cc && x.className===_cc; }) : D.students))
     .forEach(function(st){ if(st.photo) items.push({img:st.photo, name:st.name, sub:"শিক্ষার্থী"}); });
   if(!items.length) return "";
   var one = items.map(function(it){
@@ -7419,6 +7450,7 @@ function homeHtml(s){
   html += photoStripHtml(s) + founderHtml(s);
   if(isTeacher()){
     html += '<div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:2px solid var(--accent);margin-bottom:12px"><div style="flex:1;min-width:160px"><b>শিক্ষক হিসেবে লগইন করা আছে</b><div class="dim small">'+esc(ui.teacherName||"শিক্ষক")+' • ফোন: '+esc(teacherPhone)+'</div></div><button type="button" class="btn ghost small" data-act="teacher-logout">লগআউট</button></div>';
+    html += ctClaimCardHtml();
   }
   /* Adsterra banner ad (320x50, Placement ID 32366657, adult ads OFF): it
      no longer lives here. It sits in the fixed bottom bar #ad-fixed-banner
@@ -7453,7 +7485,12 @@ function studentsHtml(){
   /* A logged-in student sees ONLY their own record here — other
      students' names/photos/rolls are not listed at all (admins and
      teachers keep the full class list). */
-  var pool = (isGuardian() && !isAdmin() && !isTeacher()) ? myChildren() : D.students;
+  var _ctCls = (isTeacher() && !isAdmin()) ? ctMyClass() : "";
+  var pool = (isGuardian() && !isAdmin() && !isTeacher()) ? myChildren()
+    : ((isTeacher() && !isAdmin()) ? D.students.filter(function(x){ return _ctCls && x.className===_ctCls; }) : D.students);
+  if(isTeacher() && !isAdmin()) html += ctClaimCardHtml();
+  if(isTeacher() && !isAdmin() && _ctCls)
+    html += '<p class="dim small" style="margin:0 0 10px">শুধু আপনার ক্লাস (<b>'+esc(_ctCls)+' শ্রেণী</b>) এর শিক্ষার্থীরা দেখা যাচ্ছে — অন্য ক্লাসের শিক্ষার্থী এখানে আসে না।</p>';
   if(isGuardian() && !isAdmin() && !isTeacher())
     html += '<p class="dim small" style="margin:0 0 10px">শুধু আপনার নিজের তথ্য দেখা যাচ্ছে — অন্য শিক্ষার্থীর তথ্য এখানে আসে না।</p>';
   var list = pool.filter(function(x){
@@ -7483,6 +7520,10 @@ function studentsHtml(){
    Admins keep full access; teachers and logged-out visitors keep
    exactly their current behaviour (unchanged). */
 function studentDetailLocked(st){
+  if(isTeacher() && !isAdmin()){
+    var _c = ctMyClass();
+    return !_c || !st || st.className !== _c;
+  }
   if(!isGuardian()) return false;
   return !isMyChild(st);
 }
@@ -7988,6 +8029,7 @@ function teachersHtml(s){
       + (safeImg(t.photo)?'<img src="'+safeImg(t.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("users")+"</span>")
       + "<span><b>"+esc(t.name)+"</b>"
       + (teacherSubjectsOf(t).length?"<small>বিষয়: "+esc(teacherSubjectsOf(t).join(", "))+"</small>":"")
+      + (t.claimedClass?"<small><b>👨‍🏫 "+esc(t.claimedClass)+" শ্রেণির ক্লাস টিচার</b></small>":"")
       + (teacherClassesOf(t).length?"<small>ক্লাস নেন: "+esc(teacherClassesOf(t).join(", "))+"</small>":"")
       + "</span></div>";
   }).join("");
@@ -8346,6 +8388,12 @@ function restoreTeacherSession(){
   if(!teacherPhone) return;
   var t = findTeacherByPhoneLocal(teacherPhone);
   if(t){ ui.teacherId = t.id; ui.teacherName = t.name || "শিক্ষক"; ui.teacherPhone = teacherPhone; return; }
+  /* Teacher devices never receive teacher phone numbers, so the
+     phone lookup above always misses there. Without restoring
+     teacherId, teacherClassesTaken fell back to the FIRST login's
+     cached session classes forever — admin class edits never took
+     effect on the teacher's phone (31 Dec). */
+  ui.teacherId = (teacherSession && teacherSession.teacherId) || null;
   ui.teacherName = (teacherSession && teacherSession.name) || "শিক্ষক"; ui.teacherPhone = teacherPhone;
   if(typeof syncNativeDeviceFlags==="function") syncNativeDeviceFlags();
 }
@@ -8454,6 +8502,293 @@ function teacherMessageCardHtml(m, canDelete){
   }
   return html + "</article>";
 }
+/* ---------------- ক্লাস টিচার (class teacher ownership, 31 Dec) ----------------
+   The teacher who FIRST takes a class is that class's ক্লাস টিচার.
+   One class = one class teacher, first claim wins; another teacher
+   cannot claim or access that class (students list + messaging).
+   Claim source of truth: teacherUids/<uid> {phone, claimedClass,
+   claimedAt, teacherName} — a teacher may write ONLY their own
+   record under rules v3, and every teacher + admin may read the
+   node, so claims are checked against the server list, not local
+   state. The admin app mirrors the winning claim into the public
+   teacher record (claimedClass) + teacherProfiles, which is how
+   students/admin see "আপনার ক্লাস টিচার: <name>".
+   Teacher<->student messages live in private/classTeacherMessages/
+   <studentId>/<msgId> (studentId-keyed: a teacher never sees
+   student phone numbers). Rules v3 has NO such node yet — reads/
+   writes are denied until the owner publishes the classTeacher-
+   Messages rule; the UI says so honestly instead of pretending.
+   Push: teacher -> khejur-studentid-<sid>-kb7s3 (APK subscribes
+   from the guardian child ids it already stores); student reply
+   -> the teacher's phone topic (teacherProfiles carries the
+   phone + claimedClass, readable by signed-in students). */
+var ctClaims = null, ctClaimsAt = 0, ctClaimsBusy = false;
+var ctMsgs = {}, ctMsgAt = {}, ctMsgErr = {}, ctProfileAt = 0, ctProfileByClass = {};
+function ctResetMap(){ return (D && D.classTeacherReset) || {}; }
+function ctWinners(claims, resets){
+  var win = {};
+  Object.keys(claims || {}).forEach(function(uid){
+    var c = claims[uid];
+    if(!c || !c.claimedClass || !c.phone) return;
+    var ph = normPhone(c.phone), at = String(c.claimedAt || "");
+    var reset = resets && resets[ph];
+    if(reset && at <= String(reset)) return; /* admin cancelled this claim */
+    var cur = win[c.claimedClass];
+    if(!cur || at < cur.claimedAt)
+      win[c.claimedClass] = { phone:ph, claimedClass:c.claimedClass, claimedAt:at, teacherName:c.teacherName || "", uid:uid };
+  });
+  return win;
+}
+function ctMyClass(){
+  if(!isTeacher()) return "";
+  var win = ctWinners(ctClaims, ctResetMap()), found = "";
+  Object.keys(win).forEach(function(cls){ if(win[cls].phone === normPhone(teacherPhone)) found = cls; });
+  if(found) return found;
+  var t = (D.teachers || []).filter(function(x){ return x.id === ui.teacherId; })[0];
+  return (t && t.claimedClass) ? t.claimedClass : "";
+}
+function ctTeacherOfClass(cls){
+  if(!cls) return null;
+  var win = ctWinners(ctClaims, ctResetMap());
+  if(win[cls]) return win[cls];
+  var t = (D.teachers || []).filter(function(x){ return x.claimedClass === cls; })[0];
+  if(t) return { phone:normPhone(t.phone || ""), teacherName:t.name || "", claimedClass:cls };
+  var prof = ctProfileByClass[cls];
+  if(prof) return { phone:normPhone(prof.phone || ""), teacherName:prof.name || "", claimedClass:cls };
+  return null;
+}
+function fetchClassTeacherClaims(force){
+  if(!isTeacher() && !isAdmin()) return;
+  if(ctClaimsBusy) return;
+  if(!force && ctClaims && Date.now() - ctClaimsAt < 30000) return;
+  var apply = function(val){
+    ctClaimsBusy = false; ctClaimsAt = Date.now();
+    var sig = ""; try{ sig = stableSig(val || {}); }catch(e){}
+    var changed = sig !== (ctClaims ? stableSig(ctClaims) : "");
+    ctClaims = val || {};
+    try{ ctAdminMirror(); }catch(e){}
+    if(changed && (ui.tab === "classteacher" || ui.tab === "teachermsg" || ui.tab === "students" || ui.tab === "home")) render();
+  };
+  var fail = function(){ ctClaimsBusy = false; ctClaimsAt = Date.now(); };
+  ctClaimsBusy = true;
+  if(restMode && fbDbUrl){ restGet("teacherUids").then(apply).catch(fail); return; }
+  if(fbRoot){ fbRoot.child("teacherUids").once("value").then(function(snap){ apply(snap.val()); }).catch(fail); return; }
+  ctClaimsBusy = false;
+}
+/* Admin mirror: winning claims -> public teacher record claimedClass
+   (students + admin list read it from there). Runs on the admin
+   phone only; save() also re-syncs teacherProfiles. */
+function ctAdminMirror(){
+  if(!isAdmin() || !privLoaded || !ctClaims) return;
+  var win = ctWinners(ctClaims, ctResetMap()), changed = false;
+  (D.teachers || []).forEach(function(t){
+    var want = "";
+    Object.keys(win).forEach(function(cls){ if(win[cls].phone === normPhone(t.phone || "")) want = cls; });
+    if((t.claimedClass || "") !== want){ t.claimedClass = want; changed = true; }
+  });
+  if(changed){ persistLocal(); save(); }
+}
+function ctClaimClass(cls){
+  if(!isTeacher()){ toast("শুধু শিক্ষক ক্লাস নিতে পারবেন"); return; }
+  if(!cls){ toast("ক্লাস বেছে নিন"); return; }
+  var mine = ctMyClass();
+  if(mine){ toast("আপনি ইতিমধ্যে " + mine + " শ্রেণির ক্লাস টিচার"); return; }
+  var other = ctTeacherOfClass(cls);
+  if(other && other.phone !== normPhone(teacherPhone)){
+    toast(cls + " শ্রেণির ক্লাস টিচার ইতিমধ্যে " + (other.teacherName || "অন্য শিক্ষক") + " — এই ক্লাস আর নেওয়া যাবে না");
+    return;
+  }
+  if(!fbAuthUser || !fbAuthUser.uid){ toast("সার্ভারে লগইন হয়নি — অ্যাপ বন্ধ করে আবার শিক্ষক লগইন করুন"); return; }
+  var prev = (ctClaims && ctClaims[fbAuthUser.uid]) || {};
+  var payload = { phone:teacherPhone, at:prev.at || new Date().toISOString(),
+    claimedClass:cls, claimedAt:new Date().toISOString(), teacherName:ui.teacherName || "শিক্ষক" };
+  var done = function(ok){
+    if(ok){
+      if(!ctClaims) ctClaims = {};
+      ctClaims[fbAuthUser.uid] = payload;
+      toast("আপনি এখন " + cls + " শ্রেণির ক্লাস টিচার");
+      render(); fetchClassTeacherClaims(true);
+    } else toast("ক্লাস নেওয়া যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন");
+  };
+  if(restMode && fbDbUrl){ confirmWrite(restPut("teacherUids/" + fbAuthUser.uid, payload)).then(done); return; }
+  if(fbRoot){ confirmWrite(fbRoot.child("teacherUids").child(fbAuthUser.uid).set(payload)).then(done); return; }
+  toast("সার্ভারে যুক্ত হওয়া যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন");
+}
+function ctClaimCardHtml(){
+  if(!isTeacher() || isAdmin()) return "";
+  var mine = ctMyClass();
+  if(mine){
+    var n = D.students.filter(function(x){ return x.className === mine; }).length;
+    return '<section class="card" style="border:2px solid var(--gold);margin-bottom:12px">'
+      + '<h2 class="sec-title" style="font-size:16px">👨‍🏫 আপনি ' + esc(mine) + ' শ্রেণির ক্লাস টিচার</h2>'
+      + '<p class="dim small" style="margin:0">এই ক্লাসের ' + bnNum(n) + ' জন শিক্ষার্থীর তথ্য শুধু আপনি দেখতে পারবেন, আর তাদের বার্তা পাঠাতে পারবেন <b>শিক্ষক বার্তা</b> ট্যাব থেকে। অন্য ক্লাসের শিক্ষার্থী আপনার কাছে আসবে না।</p></section>';
+  }
+  var win = ctWinners(ctClaims, ctResetMap());
+  var opts = (D.classes || []).map(function(c){
+    var w = win[c] || ctTeacherOfClass(c);
+    var taken = w && w.phone !== normPhone(teacherPhone);
+    return '<option value="' + esc(c) + '"' + (taken ? " disabled" : "") + '>' + esc(c) + ' শ্রেণী'
+      + (taken ? " — ক্লাস টিচার: " + esc(w.teacherName || "অন্য শিক্ষক") : "") + '</option>';
+  }).join("");
+  return '<section class="card" style="border:2px solid var(--gold);margin-bottom:12px">'
+    + '<h2 class="sec-title" style="font-size:16px">👨‍🏫 আপনার ক্লাস বেছে নিন</h2>'
+    + '<p class="dim small">যে ক্লাসটা প্রথমে নেবেন, আপনি সেই ক্লাসের <b>ক্লাস টিচার</b> হবেন। শুধু ওই ক্লাসের শিক্ষার্থীদের তথ্য দেখতে ও তাদের বার্তা পাঠাতে পারবেন। যে ক্লাসের ক্লাস টিচার ইতিমধ্যে আছে, সেই ক্লাস আর নেওয়া যাবে না।</p>'
+    + '<form data-form="ct-claim"><label class="f"><span>ক্লাস</span><select name="className" required aria-label="ক্লাস">' + opts + '</select></label>'
+    + '<button type="submit" class="btn wide">এই ক্লাসের ক্লাস টিচার হোন</button></form></section>';
+}
+/* ---- teacher <-> student messages (classTeacherMessages/<sid>) ---- */
+function ctMsgArray(v){
+  var arr = [];
+  if(Array.isArray(v)) arr = v.filter(Boolean);
+  else if(v && typeof v === "object") Object.keys(v).forEach(function(k){ if(v[k]) arr.push(v[k]); });
+  arr.sort(function(a, b){ return String(a.createdAt || "").localeCompare(String(b.createdAt || "")); });
+  return arr;
+}
+function ctFetchThread(sid, force){
+  if(!sid) return;
+  if(!force && ctMsgAt[sid] && Date.now() - ctMsgAt[sid] < 15000) return;
+  ctMsgAt[sid] = Date.now();
+  var base = fcmDbBase();
+  if(!base) return;
+  fetch(base + "/schoolApp/v1/private/classTeacherMessages/" + encodeURIComponent(sid) + ".json" + authQuery(), { cache:"no-store" })
+    .then(function(r){
+      if(r.status === 401 || r.status === 403){ ctMsgErr[sid] = true; if(ui.tab === "classteacher" || ui.tab === "teachermsg") render(); return null; }
+      return r.ok ? r.json() : null;
+    })
+    .then(function(val){
+      if(val === null || val === undefined) return;
+      ctMsgErr[sid] = false;
+      ctMsgs[sid] = ctMsgArray(val);
+      if(ui.tab === "classteacher" || ui.tab === "teachermsg") render();
+    }).catch(function(){});
+}
+function ctSend(sid, text, fromTeacher, student, className, teacherPh){
+  text = String(text || "").trim();
+  if(!sid || !text) return;
+  var msg = { id:uid(), sid:String(sid), from:fromTeacher ? "teacher" : "student",
+    teacherPhone:normPhone(teacherPh || teacherPhone || ""), teacherName:fromTeacher ? (ui.teacherName || "শিক্ষক") : "",
+    studentName:student ? (student.name || "") : "", className:className || (student ? student.className : ""),
+    text:text, createdAt:new Date().toISOString() };
+  if(!ctMsgs[sid]) ctMsgs[sid] = [];
+  ctMsgs[sid].push(msg); render();
+  var base = fcmDbBase();
+  var put = base ? fetch(base + "/schoolApp/v1/private/classTeacherMessages/" + encodeURIComponent(sid) + "/" + msg.id + ".json" + authQuery(),
+      { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(msg) })
+    : Promise.reject(new Error("offline"));
+  put.then(function(r){
+    if(!r || !r.ok) throw new Error("denied");
+    ctMsgErr[sid] = false;
+    if(fromTeacher){
+      sendPush("khejur-studentid-" + String(sid).replace(/[^A-Za-z0-9_-]/g, "") + "-kb7s3",
+        "💬 ক্লাস টিচারের বার্তা", (ui.teacherName || "ক্লাস টিচার") + " বার্তা পাঠিয়েছেন — অ্যাপ খুলে দেখুন");
+    } else if(msg.teacherPhone) {
+      notifyStudentPush([msg.teacherPhone], "💬 শিক্ষার্থীর বার্তা",
+        (msg.studentName || "শিক্ষার্থী") + " উত্তর দিয়েছে — অ্যাপ খুলে দেখুন");
+    }
+    toast("বার্তা পাঠানো হয়েছে");
+  }).catch(function(){
+    ctMsgs[sid] = ctMsgs[sid].filter(function(m){ return m.id !== msg.id; });
+    ctMsgErr[sid] = true; render();
+    toast("বার্তা পাঠানো যায়নি — সার্ভার অনুমতি দিচ্ছে না, অ্যাডমিনকে জানান");
+  });
+}
+function ctThreadHtml(sid, ownFrom){
+  if(ctMsgErr[sid] && !(ctMsgs[sid] || []).length)
+    return '<div class="card empty">বার্তা আনা যাচ্ছে না — সার্ভার অনুমতি দিচ্ছে না। অ্যাডমিনকে জানান।</div>';
+  var list = ctMsgs[sid] || [];
+  if(!list.length) return '<div class="wa-thread"><div class="wa-day">এখনো কোনো বার্তা নেই — নিচে লিখে পাঠান</div></div>';
+  return waThreadHtml(list.map(function(m){ return { m:m, own:m.from === ownFrom }; }));
+}
+/* Teacher side: my class students + threads (শিক্ষক বার্তা tab). */
+function ctTeacherStudentsHtml(){
+  var cls = ctMyClass();
+  if(!cls) return "";
+  if(ui.ctThreadSid){
+    var st = D.students.filter(function(x){ return String(x.id) === String(ui.ctThreadSid); })[0];
+    if(st && st.className === cls){
+      ctFetchThread(st.id, false);
+      return '<section class="card"><button type="button" class="btn ghost small" data-act="ct-back">← সব শিক্ষার্থী</button>'
+        + '<h2 class="sec-title" style="font-size:16px;margin-top:10px">💬 ' + esc(st.name) + ' <span class="dim small">রোল: ' + esc(bnNum(Number(st.roll) || st.roll)) + ' • ' + esc(cls) + ' শ্রেণী</span></h2>'
+        + ctThreadHtml(st.id, "teacher")
+        + '<form data-form="ct-send" class="wa-inputbar"><input type="hidden" name="sid" value="' + esc(st.id) + '" />'
+        + '<textarea name="text" rows="1" required placeholder="শিক্ষার্থীকে বার্তা লিখুন…" aria-label="বার্তা"></textarea>'
+        + '<button type="submit" class="wa-send" aria-label="পাঠান">➤</button></form></section>';
+    }
+    ui.ctThreadSid = null;
+  }
+  var list = D.students.filter(function(x){ return x.className === cls; });
+  list.sort(function(a, b){ return (Number(a.roll) || 0) - (Number(b.roll) || 0); });
+  var html = '<section class="card"><h2 class="sec-title" style="font-size:16px">💬 আমার ক্লাসের শিক্ষার্থী (' + bnNum(list.length) + ')</h2>'
+    + '<p class="dim small" style="margin-top:0">শিক্ষার্থীর নামে চাপ দিলে তার সঙ্গে বার্তা আদান-প্রদান হবে। অন্য ক্লাসের শিক্ষার্থী এখানে আসে না।</p>';
+  if(!list.length) html += '<div class="card empty">এই ক্লাসে এখনো কোনো শিক্ষার্থী নেই।</div>';
+  html += list.map(function(x){
+    return '<button type="button" class="person" data-act="ct-open" data-id="' + esc(x.id) + '">'
+      + (safeImg(x.photo) ? '<img src="' + safeImg(x.photo) + '" alt="" />' : '<span class="avatar-fallback">' + icon("grad") + '</span>')
+      + '<span><b>' + esc(x.name) + '</b><small>রোল: ' + esc(bnNum(Number(x.roll) || x.roll)) + '</small></span>'
+      + '<span class="chev">' + icon("chev") + '</span></button>';
+  }).join("");
+  return html + '</section>';
+}
+/* Student side: teacherProfiles carries claimedClass + phone
+   (readable by signed-in students) so the reply push can reach
+   the class teacher's phone. */
+function ctFetchTeacherProfiles(){
+  if(Date.now() - ctProfileAt < 60000) return;
+  ctProfileAt = Date.now();
+  var done = function(val){
+    if(!val || typeof val !== "object") return;
+    Object.keys(val).forEach(function(ph){
+      var p = val[ph];
+      if(p && p.claimedClass) ctProfileByClass[p.claimedClass] = p;
+    });
+    if(ui.tab === "classteacher") render();
+  };
+  if(restMode && fbDbUrl){ restGet("teacherProfiles").then(done).catch(function(){}); return; }
+  if(fbRoot){ fbRoot.child("teacherProfiles").once("value").then(function(snap){ done(snap.val()); }).catch(function(){}); }
+}
+function classTeacherTabHtml(){
+  var html = '<h2 class="sec-title">' + icon("users") + ' ক্লাস টিচার</h2>';
+  if(isTeacher() && !isAdmin()){
+    html += ctClaimCardHtml() + ctTeacherStudentsHtml();
+    return html;
+  }
+  if(isAdmin()){
+    html += '<p class="dim small">ক্লাস টিচারদের তালিকা <b>শিক্ষক</b> ট্যাবে দেখা যাবে। শিক্ষক নিজে ক্লাস বেছে নিলেই তিনি সেই ক্লাসের ক্লাস টিচার হবেন।</p>';
+    var rows = (D.teachers || []).filter(function(t){ return t.claimedClass; });
+    html += rows.length ? rows.map(function(t){
+      return '<div class="person" style="cursor:default"><span><b>' + esc(t.name) + '</b><small>👨‍🏫 ' + esc(t.claimedClass) + ' শ্রেণির ক্লাস টিচার</small></span></div>';
+    }).join("") : '<div class="card empty">এখনো কোনো শিক্ষক ক্লাস নেননি।</div>';
+    return html;
+  }
+  if(!isGuardian()){
+    return html + '<section class="card"><p class="dim small">আপনার ক্লাস টিচারের বার্তা দেখতে শিক্ষার্থী লগইন করুন।</p></section>';
+  }
+  var kids = ownStudentRecords();
+  if(!kids.length)
+    return html + '<section class="card"><p class="dim small">আপনার তথ্য এখনো যুক্ত হয়নি — অ্যাডমিন আপনার ফোন নম্বরটি রেকর্ডে যুক্ত করলেই ক্লাস টিচারের বার্তা এখানে আসবে।</p></section>';
+  var kid = kids.filter(function(k){ return String(k.id) === String(ui.ctSid); })[0] || kids[0];
+  ui.ctSid = kid.id;
+  if(kids.length > 1){
+    html += '<div class="filter-row">' + kids.map(function(k){
+      return '<button type="button" class="mini-btn' + (String(k.id) === String(kid.id) ? " gold" : "") + '" data-act="ct-pick-child" data-id="' + esc(k.id) + '">' + esc(k.name) + ' (' + esc(k.className) + ')</button>';
+    }).join("") + '</div>';
+  }
+  ctFetchTeacherProfiles();
+  var ct = ctTeacherOfClass(kid.className);
+  html += '<section class="card"><h2 class="sec-title" style="font-size:16px">👨‍🏫 আপনার ক্লাস টিচার: '
+    + esc(ct && ct.teacherName ? ct.teacherName : "এখনো ঠিক হয়নি") + '</h2>'
+    + '<p class="dim small" style="margin-top:0">' + esc(kid.className) + ' শ্রেণী • ' + esc(kid.name)
+    + (ct ? ' — ক্লাস টিচারের বার্তা শুধু আপনিই দেখতে পাবেন, উত্তরও দিতে পারবেন।' : ' — এই ক্লাসের ক্লাস টিচার ঠিক হলেই এখানে বার্তা আসবে।') + '</p>';
+  if(ct){
+    ctFetchThread(kid.id, false);
+    html += ctThreadHtml(kid.id, "student")
+      + '<form data-form="ct-send" class="wa-inputbar"><input type="hidden" name="sid" value="' + esc(kid.id) + '" />'
+      + '<textarea name="text" rows="1" required placeholder="ক্লাস টিচারকে বার্তা লিখুন…" aria-label="বার্তা"></textarea>'
+      + '<button type="submit" class="wa-send" aria-label="পাঠান">➤</button></form>';
+  }
+  return html + '</section>';
+}
+
 function teacherMessagesListHtml(canDelete){
   var list = teacherMessagesToArray(D.teacherMessages || []);
   if(!list.length) return '<div class="card empty">এখনো কোনো শিক্ষক বার্তা আসেনি।</div>';
@@ -8472,6 +8807,7 @@ function teacherMessagesHtml(){
     return html;
   }
   html += '<p class="dim small">স্বাগতম, <b>' + esc(ui.teacherName) + '</b> &nbsp;<button type="button" class="mini-btn" data-act="teacher-logout">বের হোন</button></p>';
+  html += ctClaimCardHtml() + ctTeacherStudentsHtml();
   return html + teacherMessagesListHtml(false);
 }
 function adminTeacherMessagesHtml(){
@@ -11033,10 +11369,11 @@ function adminTeachersHtml(){
   html += D.teachers.map(function(t){
     return '<div class="list-row">'
       + (safeImg(t.photo)?'<img src="'+safeImg(t.photo)+'" alt="" />':"")
-      + '<div class="grow"><b>'+esc(t.name)+'</b><small>'+esc(teacherListSubHtml(t))+'</small>'
+      + '<div class="grow"><b>'+esc(t.name)+'</b>'+(t.claimedClass?' <span class="pill gold">👨‍🏫 '+esc(t.claimedClass)+' শ্রেণির ক্লাস টিচার</span>':"")+'<small>'+esc(teacherListSubHtml(t))+'</small>'
       + (t.phone?'<small>ফোন: '+esc(t.phone)+"</small>":"") + (t.phone ? (teacherAccountByPhone(t.phone) ? '<small>শিক্ষক অ্যাকাউন্ট: আছে</small>' : '<small>শিক্ষক অ্যাকাউন্ট: নেই — শিক্ষককে সাইন আপ করতে বলুন</small>') : "")+"</div>"
+      + (t.claimedClass && t.phone ? '<button type="button" class="mini-btn" data-act="ct-reset" data-phone="'+esc(normPhone(t.phone))+'" data-name="'+esc(t.name)+'">ক্লাস টিচার বাতিল</button>' : "")
       + '<button type="button" class="mini-btn" data-act="teacher-edit" data-id="'+esc(t.id)+'\">সম্পাদনা</button>'
-      + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="teacher" data-id="'+esc(t.id)+'\" data-label="এই শিক্ষককে মুছে ফেলবেন?">মুছুন</button></div>';
+      + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="teacher" data-id="'+esc(t.id)+'\" data-label="এই শিক্ষককে সরিয়ে দেবেন? তার অ্যাকাউন্ট বন্ধ হবে, আর তিনি ক্লাস টিচার থাকলে ক্লাসটা খালি হয়ে যাবে।">মুছুন</button></div>';
   }).join("");
   html += '<section class="card"><h2 class="sec-title">'+icon("refresh")+' শিক্ষকের পাসওয়ার্ড রিসেট (অ্যাডমিন)</h2>'
     + '<p class="dim small">শিক্ষক পাসওয়ার্ড ভুলে গেলে এখানে তার ফোন নম্বর আর নতুন পাসওয়ার্ড দিন — নতুন পাসওয়ার্ড হ্যাশ আকারে বসবে। শিক্ষককে আগে সাইন আপ করতে হবে; অ্যাকাউন্ট না থাকলে রিসেট হবে না।</p>'
@@ -11334,10 +11671,31 @@ function teacherProfileForResults(){
   if(teacherSession && (teacherSession.classes || teacherSession.subjects)) return { classes: teacherSession.classes || [], subjects: teacherSession.subjects || [] };
   return null;
 }
+function teacherRecordForSession(){
+  return (D.teachers||[]).filter(function(x){ return x.id===ui.teacherId; })[0]
+    || (teacherSession && teacherSession.teacherId ? (D.teachers||[]).filter(function(x){ return x.id===teacherSession.teacherId; })[0] : null)
+    || findTeacherByPhoneLocal(teacherPhone);
+}
+function refreshTeacherSessionFromRecord(){
+  if(!isTeacher()) return;
+  var t = teacherRecordForSession();
+  if(!t) return;
+  ui.teacherId = t.id; ui.teacherName = t.name || ui.teacherName;
+  var cls = teacherClassesOf(t), subs = teacherSubjectsOf(t);
+  if(teacherSession && (stableSig(teacherSession.classes||[])!==stableSig(cls) || stableSig(teacherSession.subjects||[])!==stableSig(subs) || teacherSession.name!==t.name)){
+    teacherSession.teacherId = t.id; teacherSession.name = t.name || teacherSession.name;
+    teacherSession.classes = cls; teacherSession.subjects = subs;
+    try{ localStorage.setItem("school-teacher-session", JSON.stringify(teacherSession)); }catch(e){}
+  }
+}
 function teacherClassesTaken(){
-  var t=(D.teachers||[]).filter(function(x){ return x.id===ui.teacherId; })[0] || findTeacherByPhoneLocal(teacherPhone);
-  var list = t ? teacherClassesOf(t) : [];
-  if(!list.length && teacherSession && Array.isArray(teacherSession.classes)) list = teacherSession.classes.slice();
+  var t = teacherRecordForSession();
+  /* Admin edit wins: a found record is authoritative even when its
+     class list is now EMPTY (admin removed classes). The cached
+     first-login session list is only a fallback when no record is
+     on this device at all. */
+  var list = t ? teacherClassesOf(t)
+    : ((teacherSession && Array.isArray(teacherSession.classes)) ? teacherSession.classes.slice() : []);
   return list.filter(function(c){ return (D.classes||[]).indexOf(c)>=0; });
 }
 function teacherClassTaken(){
@@ -12272,12 +12630,24 @@ document.addEventListener("click", function(e){
     ui.tab=el.getAttribute("data-tab"); ui.menuOpen=false; ui.studentDetailId=null; ui.myChildId=null;
     if(ui.tab!=="guardianmsg") stopGuardianChatPoll();
     if(ui.tab==="complaints") fetchOwnComplaintReplies(true);
+    if(ui.tab==="classteacher" || ui.tab==="teachermsg" || ui.tab==="students"){ try{ fetchClassTeacherClaims(true); }catch(e){} }
     // From the tab bar this takes the fast path — the switch happens in
     // this same tap, never waiting on a full-page rebuild or on sync.
     if(wasMenuOpen) render(); else renderTabSwitch();
     window.scrollTo(0,0);
   }
   else if(act==="goto-admin"){ if(isAdmin()){ ui.tab="admin"; } ui.menuOpen=false; render(); }
+  else if(act==="ct-open"){ ui.ctThreadSid = el.getAttribute("data-id"); ctFetchThread(ui.ctThreadSid, true); render(); window.scrollTo(0,0); }
+  else if(act==="ct-back"){ ui.ctThreadSid = null; render(); }
+  else if(act==="ct-pick-child"){ ui.ctSid = el.getAttribute("data-id"); render(); }
+  else if(act==="ct-reset"){
+    if(!isAdmin()){ toast("শুধু অ্যাডমিন পারবেন"); return; }
+    var _rph = normPhone(el.getAttribute("data-phone")||"");
+    if(!D.classTeacherReset) D.classTeacherReset = {};
+    D.classTeacherReset[_rph] = new Date().toISOString();
+    (D.teachers||[]).forEach(function(t){ if(normPhone(t.phone||"")===_rph) t.claimedClass = ""; });
+    save(); render(); toast("ক্লাস টিচার বাতিল করা হয়েছে — ক্লাসটা এখন আবার নেওয়া যাবে");
+  }
   else if(act==="open-login"){
     /* Legacy action: admin login is entry-screen-only now. Inside a
        student/teacher session this must do nothing admin-shaped. */
@@ -12638,6 +13008,17 @@ document.addEventListener("click", function(e){
       var delT = D.teachers.filter(function(x){ return String(x.id)===cd.id; })[0];
       var delPh = delT ? normPhone(delT.phone||"") : "";
       D.teachers=D.teachers.filter(function(x){ return String(x.id)!==cd.id; });
+      /* Instant removal (31 Dec): tombstone so no stale device/merge
+         resurrects the record, and free their class-teacher claim
+         (teacherUids claim itself is teacher-writable only, so the
+         admin reset stamp is what unclaims the class). */
+      if(!D.teacherTombstones) D.teacherTombstones = {};
+      D.teacherTombstones[cd.id] = new Date().toISOString();
+      if(delPh){
+        if(!D.classTeacherReset) D.classTeacherReset = {};
+        D.classTeacherReset[delPh] = new Date().toISOString();
+      }
+      if(ui.editTeacherId===cd.id){ ui.editTeacherId=null; ui.teacherSubjectsEdit=null; ui.teacherClassesEdit=null; ui.teacherClassSubjectsEdit=null; }
       if(delPh){
         if(restMode && fbDbUrl){ restDelete("teacherProfiles/"+delPh).catch(function(){}); restDelete("teacherAccounts/"+delPh).catch(function(){}); }
         else if(fbRoot){ fbRoot.child("teacherProfiles").child(delPh).remove().catch(function(){}); fbRoot.child("teacherAccounts").child(delPh).remove().catch(function(){}); }
@@ -13893,7 +14274,11 @@ document.addEventListener("submit", function(e){
         D.teacherAccounts=(D.teacherAccounts||[]).filter(function(a){ return normPhone(a.phone)!==oldPh; });
       }
     } else { td.id=uid(); D.teachers.push(td); }
-    ui.pendingTeacherPhoto=""; ui.teacherSubjectsEdit=null; ui.teacherClassesEdit=null; ui.teacherClassSubjectsEdit=null; render(); toastAfter(save(), "শিক্ষক সংরক্ষণ হয়েছে");
+    ui.pendingTeacherPhoto=""; ui.teacherSubjectsEdit=null; ui.teacherClassesEdit=null; ui.teacherClassSubjectsEdit=null;
+    /* Force teacherProfiles re-sync for the edited teacher: the sig
+       cache must never skip an admin edit. */
+    try{ if(td.phone) delete teacherProfileSigs[normPhone(td.phone)]; }catch(e){}
+    render(); toastAfter(save(), "শিক্ষক সংরক্ষণ হয়েছে");
   }
   else if(kind==="result"){
     var rSt = findStudent(v("studentId"));
@@ -14167,6 +14552,23 @@ document.addEventListener("submit", function(e){
         notifyAdminPush("💬 শিক্ষকের উত্তর", who+" শিক্ষক বার্তায় উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
       }
     });
+  }
+  else if(kind==="ct-claim"){
+    ctClaimClass(v("className"));
+  }
+  else if(kind==="ct-send"){
+    var _sid = v("sid"), _text = v("text");
+    if(isTeacher() && !isAdmin()){
+      var _st = D.students.filter(function(x){ return String(x.id)===String(_sid); })[0];
+      if(!_st || _st.className !== ctMyClass()){ toast("শুধু নিজের ক্লাসের শিক্ষার্থীকে বার্তা পাঠাতে পারবেন"); return; }
+      ctSend(_sid, _text, true, _st, _st.className, teacherPhone);
+    } else if(isGuardian()){
+      var _kid = ownStudentRecords().filter(function(x){ return String(x.id)===String(_sid); })[0];
+      if(!_kid){ toast("এটা আপনার তথ্য নয়"); return; }
+      var _ct = ctTeacherOfClass(_kid.className);
+      if(!_ct){ toast("আপনার ক্লাস টিচার এখনো ঠিক হয়নি"); return; }
+      ctSend(_sid, _text, false, _kid, _kid.className, _ct.phone);
+    } else { toast("লগইন করুন"); return; }
   }
   else if(kind==="teacher-login"){
     var tph=normPhone(v("username")||v("phone")), tpw=v("password");
