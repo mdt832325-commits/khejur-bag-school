@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#cdeeda" />
-<meta name="app-version" content="20270101-0015-namefix" />
+<meta name="app-version" content="20270101-0130-review-speed" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1217,6 +1217,12 @@ html.dark nav.tabs{background:linear-gradient(180deg,rgba(16,40,26,.96),rgba(11,
 main{padding-top:14px}
 section.card,.notice,.person,.list-row{scroll-margin-top:92px}
 
+
+/* ---- review+speed 1 Jan: scroll smoothness ---- */
+nav.tabs,.school-badge{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.person,.list-row,.notice{content-visibility:auto;contain-intrinsic-size:auto 84px;box-shadow:0 1px 4px rgba(10,90,50,.08)}
+.btn,.person,.list-row,.tile{transition:transform .15s ease,background-color .15s ease,color .15s ease}
+@media (prefers-reduced-motion: reduce){.dq-wheel{animation:none!important}}
 </style>
 </head>
 <body>
@@ -1224,10 +1230,10 @@ section.card,.notice,.person,.list-row{scroll-margin-top:92px}
 <div id="ticker" class="ticker" hidden><div class="ticker-track" id="tickerTrack"></div></div>
 <div id="toast" class="toast" hidden></div>
 
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-messaging-compat.js"></script>
 <script>
 "use strict";
 /* ================================================================
@@ -1365,7 +1371,7 @@ function icon(name, cls){
 function esc(s){
   return String(s==null?"":s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; });
 }
-function bnNum(n){ try{ return new Intl.NumberFormat("bn").format(n); }catch(e){ return String(n); } }
+var _bnFmt=null; function bnNum(n){ try{ if(!_bnFmt) _bnFmt=new Intl.NumberFormat("bn"); return _bnFmt.format(n); }catch(e){ return String(n); } }
 function fmtMoney(n){ return "৳" + bnNum(Number(n)||0); }
 function fmtDateBn(v){
   if(!v) return "";
@@ -3036,8 +3042,8 @@ function runSave(){
 var childSigs = {};
 function childPayload(stId){
   return {
-    results: D.results.filter(function(r){ return r.studentId===stId; }),
-    fees: D.fees.filter(function(f){ return f.studentId===stId; })
+    results: D.results.filter(function(r){ return String(r.studentId)===String(stId); }),
+    fees: D.fees.filter(function(f){ return String(f.studentId)===String(stId); })
   };
 }
 function syncChildData(){
@@ -3061,7 +3067,7 @@ function loadChildData(studentId){
   var apply = function(val){
     if(ui.childDataId!==studentId) return;
     ui.childDataLoading = false;
-    ui.childData = { results: (val && val.results) || [], fees: (val && val.fees) || [] };
+    ui.childData = { results: collectionToArray(val && val.results), fees: collectionToArray(val && val.fees) };
     if(ui.tab==="mychild" || ui.tab==="profile" || ui.tab==="students") render();
   };
   if(restMode && fbDbUrl){ restGet("childData/"+studentId).then(apply).catch(function(err){ if(err && String(err.message||"").indexOf("403")>=0) flagAuthRelogin(); apply(null); }); return; }
@@ -3200,6 +3206,7 @@ function applyPublicSnapshot(val, fromRest){
     // Defense in depth: the public node must never carry phone numbers.
     // Strip any that ever appear in a public payload, then restore only
     // this device's own privately loaded ones (admin devices only).
+    try{ normalizeDatasetShapes(D); }catch(e){}
     D.students.forEach(function(s){ delete s.guardianPhone; delete s.guardianPhones;
       /* Legacy public payloads carried parents' names + ID numbers:
          capture-then-strip — an admin device keeps its copy (it moves
@@ -3221,8 +3228,10 @@ function applyPublicSnapshot(val, fromRest){
    once — students/guardians never need to understand cache. */
 try{
   var _myVer=(document.querySelector('meta[name="app-version"]')||{}).content||"";
-  if(_myVer){
-    /* Check on EVERY sync, not once per session: the app often stays
+  var _vcLast=0; try{ _vcLast=Number(sessionStorage.getItem("app-ver-checked-at")||0); }catch(e){}
+  if(_myVer && Date.now()-_vcLast>3600000){
+    try{ sessionStorage.setItem("app-ver-checked-at", String(Date.now())); }catch(e){}
+    /* Check at most hourly (was EVERY sync: 1.2MB download per data change), not once per session: the app often stays
        alive in memory for days, and a once-per-session check meant
        new UI/fixes never arrived until force-close (31 Dec). Reload
        at most once per new version to avoid loops. */
@@ -3805,7 +3814,7 @@ function ensureOwnStudentRecord(){
             if(matches.length>1){ resolve(false); return; }
             var nsd={ id:uid(), name:name, fatherName:"", motherName:"", roll:String(roll).trim(),
               idNumber:"", className:cls, section:section||"", guardianPhone:phone,
-              guardianPhones:[phone], photo:photo||"" };
+              guardianPhones:[phone], photo:photo||"", approvalStatus:"pending", registeredAt:new Date().toISOString() };
             D.students.push(nsd);
             pushRegisteredStudent(nsd).then(function(ok){
               adoptOwnRecord(nsd.id, true);
@@ -3823,7 +3832,7 @@ function ensureOwnStudentRecord(){
         if(name && cls && roll && isLocalOnlyMode()){
           var lsd={ id:uid(), name:name, fatherName:"", motherName:"", roll:String(roll).trim(),
             idNumber:"", className:cls, section:section||"", guardianPhone:phone,
-            guardianPhones:[phone], photo:photo||"" };
+            guardianPhones:[phone], photo:photo||"", approvalStatus:"pending", registeredAt:new Date().toISOString() };
           D.students.push(lsd);
           adoptOwnRecord(lsd.id, true);
           resolve(true); return;
@@ -4005,7 +4014,7 @@ function adminApprovalsHtml(){
     var g = phone ? guardianByPhone(phone) : null;
     var photo = st.photo || (g && g.profilePhoto) || "";
     return '<div class="list-row" style="align-items:center">'
-      + (safeImg(photo) ? '<img src="'+safeImg(photo)+'" alt="" style="width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none" />'
+      + (safeImg(photo) ? '<img loading="lazy" decoding="async" src="'+safeImg(photo)+'" alt="" style="width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none" />'
                         : '<span class="avatar-fallback" style="width:48px;height:48px;flex:none">'+icon("grad")+'</span>')
       + '<div class="grow"><b>'+esc(st.name)+'</b><small>'+esc(classSecLabel(st.className, st.section))+' • রোল: '+esc(bnNum(Number(st.roll)||st.roll))
       + (phone ? ' • 📱 '+esc(phone) : ' • ফোন পাওয়া যায়নি')
@@ -4575,7 +4584,7 @@ function adminShareCardHtml(){
   var wa = entryWaShareUrl();
   return '<section class="card"><h2 class="sec-title">'+icon("share")+' অ্যাপ শেয়ার করুন</h2>'
     + '<p class="dim small" style="margin:0 0 8px">নতুন শিক্ষার্থীকে এই লিংকটি পাঠান — লিংক খুললেই প্রথমে তিনটি বোতামের পরিচয় পর্দা আসবে, লগইন করা থাকলেও। সেখান থেকে লগইন/সাইন আপ করে ভেতরে ঢুকতে পারবেন।</p>'
-    + '<div style="text-align:center;margin:0 0 10px"><img src="'+ENTRY_QR_DATA+'" alt="QR কোড" style="width:180px;height:180px;background:#fff;padding:8px;border-radius:8px"><p class="dim small" style="margin:6px 0 0">এই QR স্ক্যান করলেই অ্যাপ খুলবে</p></div>'
+    + '<div style="text-align:center;margin:0 0 10px"><img loading="lazy" decoding="async" src="'+ENTRY_QR_DATA+'" alt="QR কোড" style="width:180px;height:180px;background:#fff;padding:8px;border-radius:8px"><p class="dim small" style="margin:6px 0 0">এই QR স্ক্যান করলেই অ্যাপ খুলবে</p></div>'
     + '<p style="word-break:break-all;margin:0 0 10px"><b>'+esc(entryShareLink())+'</b></p>'
     + '<div class="row-btns"><button type="button" class="btn gold" data-act="share-entry-link">'+icon("share","sm")+' শেয়ার করুন</button>'
     + '<a class="btn" style="text-decoration:none" href="'+esc(wa)+'">'+icon("wa","sm")+' WhatsApp-এ পাঠান</a>'
@@ -5188,6 +5197,7 @@ function selfLinkStudentByNameRoll(name, className, roll, phone){
   var st = matches[0];
   var phones = studentGuardianPhones(st);
   if(phones.indexOf(ph)>=0) return "already";
+  if(phones.length>0) return "needs-admin";
   if(phones.length>=GUARDIAN_PHONE_MAX) return "full";
   phones.push(ph);
   st.guardianPhones = phones;
@@ -5892,7 +5902,7 @@ function adminGuardianMessagesHtml(){
       var ident2 = gmResolveIdentity(c.phone);
       var cst2 = ident2.student;
       var avatar = (cst2 && safeImg(cst2.photo))
-        ? '<span class="wa-avatar"><img src="'+safeImg(cst2.photo)+'" alt="" /></span>'
+        ? '<span class="wa-avatar"><img loading="lazy" decoding="async" src="'+safeImg(cst2.photo)+'" alt="" /></span>'
         : '<span class="wa-avatar">'+esc(String(ident2.name||"শ").trim().charAt(0)||"শ")+'</span>';
       return '<button type="button" class="wa-conv" data-act="gm-open-thread" data-phone="'+esc(c.phone)+'">'
         + avatar
@@ -7611,7 +7621,7 @@ function idcardRotateSheetHtml(){
   var body='<div class="sheet-scrim" data-act="sheet-scrim"><div class="sheet" role="dialog" aria-label="আইডি কার্ড সোজা করুন">'
     + '<h2>🪪 আইডি কার্ড সোজা করুন<button type="button" class="close-x" data-act="idcard-cancel" aria-label="বন্ধ করুন">✕</button></h2>'
     + '<p class="dim small">লেখা সোজা করে পড়তে না পারলে ↻ ঘুরান চাপুন — লেখা সোজা হলে 🔍 পড়ুন চাপুন।</p>'
-    + '<div style="text-align:center;margin:10px 0"><img src="'+safeImg(idcardScanDataUrl)+'" alt="আইডি কার্ড" style="max-width:100%;max-height:46vh;border-radius:10px;transform:rotate('+deg+'deg)" /></div>'
+    + '<div style="text-align:center;margin:10px 0"><img loading="lazy" decoding="async" src="'+safeImg(idcardScanDataUrl)+'" alt="আইডি কার্ড" style="max-width:100%;max-height:46vh;border-radius:10px;transform:rotate('+deg+'deg)" /></div>'
     + '<p class="dim small" style="text-align:center;margin:0 0 10px">এখন ঘোরানো: '+bnNum(deg)+'°</p>'
     + '<div class="row-btns"><button type="button" class="btn gold" data-act="idcard-rotate">↻ ঘুরান</button>'
     + '<button type="button" class="btn" data-act="idcard-read">🔍 পড়ুন</button>'
@@ -7729,7 +7739,7 @@ function noticeFilesFormHtml(){
   h+='<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px">'
     + files.map(function(f,i){
         var th=attachIsImage(f)
-          ? '<img src="'+safeImg(f.data)+'" alt="ফাইল '+(i+1)+'" style="width:72px;height:72px;object-fit:cover;border-radius:10px" />'
+          ? '<img loading="lazy" decoding="async" src="'+safeImg(f.data)+'" alt="ফাইল '+(i+1)+'" style="width:72px;height:72px;object-fit:cover;border-radius:10px" />'
           : '<span style="display:inline-flex;align-items:center;justify-content:center;width:72px;height:72px;border-radius:10px;background:#f3ead8;font-size:22px">📄</span>';
         return '<span style="position:relative;display:inline-block" title="'+esc(f.name||"ফাইল")+'">'+th
           + '<button type="button" class="mini-btn danger" data-act="notice-file-remove" data-idx="'+esc(i)+'\" aria-label="ফাইল সরান" style="position:absolute;top:-6px;right:-6px;padding:2px 6px">✕</button></span>';
@@ -7934,7 +7944,7 @@ function entryHtml(s){
   var name = (s && s.nameBn) || "অ্যাপ";
   var en = (s && s.nameEn) || "";
   var logo = (s && s.logoUrl) ? safeImg(s.logoUrl) : "";
-  var head = '<div class="entry-hero">' + '<button type="button" class="theme-btn" data-act="toggle-theme" aria-label="ডার্ক / লাইট মোড"><span class="moon">🌙</span><span class="sun">☀️</span></button>' + (logo ? '<img class="entry-hero-logo" src="'+logo+'" alt="" data-act="secret-admin" />' : '<div class="entry-hero-logo" aria-hidden="true" data-act="secret-admin">🎓</div>') + '<h1 class="entry-hero-name" data-act="secret-admin">'+esc(name)+'</h1>' + (en ? '<p class="entry-hero-en">'+esc(en)+'</p>' : "") + '<div class="entry-hero-chips"><span class="entry-hero-chip">✦ ডিজিটাল স্কুল</span><span class="entry-hero-chip">স্থাপিত ২০১২</span></div></div>';
+  var head = '<div class="entry-hero">' + '<button type="button" class="theme-btn" data-act="toggle-theme" aria-label="ডার্ক / লাইট মোড"><span class="moon">🌙</span><span class="sun">☀️</span></button>' + (logo ? '<img loading="lazy" decoding="async" class="entry-hero-logo" src="'+logo+'" alt="" data-act="secret-admin" />' : '<div class="entry-hero-logo" aria-hidden="true" data-act="secret-admin">🎓</div>') + '<h1 class="entry-hero-name" data-act="secret-admin">'+esc(name)+'</h1>' + (en ? '<p class="entry-hero-en">'+esc(en)+'</p>' : "") + '<div class="entry-hero-chips"><span class="entry-hero-chip">✦ ডিজিটাল স্কুল</span><span class="entry-hero-chip">স্থাপিত ২০১২</span></div></div>';
   if(ui.entryMode==="guardian"){
     return '<main><div class="wrap">' + head + '<p style="text-align:center;margin:6px 0 12px"><button type="button" class="mini-btn" data-act="entry-back">\u2190 ফিরে যান</button></p>' + guardianLoginHtml() + '</div></main>';
   }
@@ -7995,7 +8005,6 @@ function restoreFormValues(snap){
     snap.forEach(function(it){
       var key=it.form+"|"+it.name;
       var occ=seen[key]||0; seen[key]=occ+1;
-      if(!it.value && !it.checked) return;
       var match=null, count=0;
       for(var i=0;i<els.length;i++){
         var el=els[i];
@@ -8257,7 +8266,7 @@ function mastheadHtml(s){
       + "</div></div>";
   }
   return '<header class="mast"><div class="wrap mast-in">'
-    + '<button type="button" class="logo-btn" data-act="logo-tap" aria-label="স্কুলের লোগো"><img src="'+esc(logo)+'" alt="" /></button>'
+    + '<button type="button" class="logo-btn" data-act="logo-tap" aria-label="স্কুলের লোগো"><img loading="lazy" decoding="async" src="'+esc(logo)+'" alt="" /></button>'
     + '<div style="min-width:0"><h1 class="mast-name">'+esc(s.nameBn||SCHOOL_NAME)+"</h1>"
     + (s.nameEn?'<p class="mast-en">'+esc(s.nameEn)+"</p>":"")
     + '<span class="school-badge">🎓 ডিজিটাল স্কুল • প্লে–দশম</span>'
@@ -8294,7 +8303,7 @@ function tabbarHtml(){
 function founderHtml(s, big){
   if(!(s.founderName || s.founderPhoto || s.founderBio)) return "";
   return '<div class="founder-card">'
-    + (safeImg(s.founderPhoto) ? '<img src="'+safeImg(s.founderPhoto)+'" alt="প্রতিষ্ঠাতার ছবি" />' : '<div class="avatar-fallback">'+icon("landmark","lg")+"</div>")
+    + (safeImg(s.founderPhoto) ? '<img loading="lazy" decoding="async" src="'+safeImg(s.founderPhoto)+'" alt="প্রতিষ্ঠাতার ছবি" />' : '<div class="avatar-fallback">'+icon("landmark","lg")+"</div>")
     + '<div style="min-width:0"><span class="chip">'+esc(s.founderTitle||"প্রতিষ্ঠাতা")+"</span>"
     + "<h3>"+esc(fixHeadTeacherName(s.founderName))+"</h3>"
     + (s.founderBio?'<p style="margin:4px 0 0">'+esc(s.founderBio)+"</p>":"")
@@ -8310,7 +8319,7 @@ function photoStripHtml(s){
     .forEach(function(st){ if(st.photo) items.push({img:st.photo, name:st.name, sub:"শিক্ষার্থী"}); });
   if(!items.length) return "";
   var one = items.map(function(it){
-    return '<span class="strip-item"><img decoding="async" src="'+safeImg(it.img)+'" alt="" /><span>'+esc(it.name)+"</span><small>"+esc(it.sub)+"</small></span>";
+    return '<span class="strip-item"><img loading="lazy" decoding="async" decoding="async" src="'+safeImg(it.img)+'" alt="" /><span>'+esc(it.name)+"</span><small>"+esc(it.sub)+"</small></span>";
   }).join("");
   /* TICKER: every photo appears exactly ONCE and the strip keeps sliding
      (right to left) — no duplication at all. The old marquee doubled the
@@ -8385,7 +8394,7 @@ function homeHtml(s){
       + '<div style="font-size:24px;font-weight:800;line-height:1.3">🎬 আমাদের অ্যাপে যা যা পাবেন</div>'
       + '<p class="dim" style="margin:8px 0 12px">এক মিনিটে দেখে নিন — হাজিরা, রেজাল্ট, বিষয় সমাধান আর YouTube ফ্রি পাঠ, সব এক অ্যাপে!</p>'
       + (_pvid
-          ? '<a href="'+esc(_promo)+'" target="_blank" rel="noopener" style="display:block;max-width:360px;margin:0 auto;text-decoration:none"><img src="https://img.youtube.com/vi/'+esc(_pvid)+'/hqdefault.jpg" alt="" style="width:100%;border-radius:16px;display:block;aspect-ratio:9/16;object-fit:cover" /><span class="btn gold" style="margin-top:10px;font-size:18px;padding:12px 26px">▶ ভিডিওটা দেখুন</span></a>'
+          ? '<a href="'+esc(_promo)+'" target="_blank" rel="noopener" style="display:block;max-width:360px;margin:0 auto;text-decoration:none"><img loading="lazy" decoding="async" src="https://img.youtube.com/vi/'+esc(_pvid)+'/hqdefault.jpg" alt="" style="width:100%;border-radius:16px;display:block;aspect-ratio:9/16;object-fit:cover" /><span class="btn gold" style="margin-top:10px;font-size:18px;padding:12px 26px">▶ ভিডিওটা দেখুন</span></a>'
           : '<video controls playsinline preload="metadata" style="width:100%;max-width:360px;border-radius:16px;display:block;margin:0 auto;background:#000" src="'+esc(_promo)+'"></video>')
       + '</div>';
   }
@@ -8425,7 +8434,7 @@ function homeHtml(s){
       html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;text-align:left">'
         + _lessons.map(function(l){ var _vid=youtubeId(l.url);
             return '<a href="'+esc(l.url)+'" target="_blank" rel="noopener" style="text-decoration:none;color:#064e3b;background:#fff;border-radius:12px;overflow:hidden;display:block">'
-              + (_vid?'<img src="https://img.youtube.com/vi/'+esc(_vid)+'/hqdefault.jpg" alt="" style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover" />':"")
+              + (_vid?'<img loading="lazy" decoding="async" src="https://img.youtube.com/vi/'+esc(_vid)+'/hqdefault.jpg" alt="" style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover" />':"")
               + '<div style="padding:8px 10px"><b style="font-size:14px;line-height:1.35;display:block">'+esc(l.title)+'</b>'
               + '<small>'+esc(l.className)+' • '+esc(l.subject||"")+' • ▶ দেখুন</small></div></a>'; }).join("")
         + '</div>';
@@ -8493,7 +8502,7 @@ function studentsHtml(){
   }
   html += list.map(function(x){
     return '<button type="button" class="person" data-act="student-open" data-id="'+esc(x.id)+'\">'
-      + (safeImg(x.photo)?'<img src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
+      + (safeImg(x.photo)?'<img loading="lazy" decoding="async" src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
       + "<span><b>"+esc(x.name)+"</b><small>"+esc(classSecLabel(x.className, x.section))+" • রোল: "+esc(bnNum(Number(x.roll)||x.roll))+"</small></span>"
       + '<span class="chev">'+icon("chev")+"</span></button>";
   }).join("");
@@ -8609,7 +8618,7 @@ function persistMyProfile(fields, cb){
 }
 function myProfilePhotoHtml(prof){
   return '<section class="card" style="margin-bottom:12px"><h2 class="sec-title" style="font-size:15px">'+icon("camera")+' আমার প্রোফাইল ছবি</h2>'
-    + (prof && safeImg(prof.photo) ? '<p style="margin:0 0 10px"><img src="'+safeImg(prof.photo)+'" alt="আমার ছবি" style="width:96px;height:96px;border-radius:50%;object-fit:cover" /></p>' : '')
+    + (prof && safeImg(prof.photo) ? '<p style="margin:0 0 10px"><img loading="lazy" decoding="async" src="'+safeImg(prof.photo)+'" alt="আমার ছবি" style="width:96px;height:96px;border-radius:50%;object-fit:cover" /></p>' : '')
     + '<p class="dim small" style="margin-top:0">নিজের ছবি দিয়ে প্রোফাইল সাজান। ছবি বেছে নিলেই সংরক্ষণ হয়ে উপরের গোল জায়গাতেও দেখাবে।</p>'
     + '<div class="row-btns"><button type="button" class="btn ghost small" data-act="photo-pick" data-kind="myphoto">🖼️ গ্যালারি থেকে ছবি দিন</button>'
     + '<button type="button" class="btn ghost small" data-photo-camera="myphoto">📷 ক্যামেরায় ছবি তুলুন</button></div></section>';
@@ -8634,7 +8643,7 @@ function myAvatarBtnHtml(){
   var kids = ownStudentRecords();
   var me = kids[0] || null;
   var _ph = (me && me.photo) || myProfileData().photo;
-  var inner = safeImg(_ph) ? '<img src="'+safeImg(_ph)+'" alt="আমার ছবি" />' : "🎓";
+  var inner = safeImg(_ph) ? '<img loading="lazy" decoding="async" src="'+safeImg(_ph)+'" alt="আমার ছবি" />' : "🎓";
   return '<button type="button" class="my-avatar-btn" data-act="open-my-profile" aria-label="আমার প্রোফাইল" title="আমার প্রোফাইল">'+inner+'</button>';
 }
 function studentProfileCardHtml(st, myFees, myRes, childLoading){
@@ -8658,7 +8667,7 @@ function studentProfileCardHtml(st, myFees, myRes, childLoading){
   var dName = _prof.name || st.name, dClass = _prof.className || st.className, dRoll = _prof.roll || st.roll;
   return '<section class="profile-idcard" aria-label="আমার প্রোফাইল">'
     + '<div class="pid-top">'
-    + (safeImg(st.photo) ? '<img class="pid-photo" src="'+safeImg(st.photo)+'" alt="আমার ছবি" />' : '<div class="pid-photo-fallback">🎓</div>')
+    + (safeImg(st.photo) ? '<img loading="lazy" decoding="async" class="pid-photo" src="'+safeImg(st.photo)+'" alt="আমার ছবি" />' : '<div class="pid-photo-fallback">🎓</div>')
     + '<div style="min-width:0"><span class="pid-id">আইডি: '+esc(studentDisplayId(st))+'</span><h3>'+esc(dName)+'</h3>'
     + '<div style="opacity:.92;font-size:14px">'+esc(classSecLabel(dClass, _prof.section||st.section))+' • রোল: '+esc(bnNum(Number(dRoll)||dRoll))+'</div>'
     + '<div>'+accountStatusBadgeHtml(st)+'</div></div></div>'
@@ -8715,7 +8724,7 @@ function studentDetailHtml(st){
   var present = myAtt.filter(function(a){ return a.status==="present"||a.status==="late"; }).length;
   var html = '<button type="button" class="btn ghost small" data-act="'+(ui.tab==="profile"?"profile-back":ui.tab==="mychild"?"mychild-back":"student-back")+'">'+icon("back","sm")+(ui.tab==="profile"?" হোমে ফিরুন":" তালিকায় ফিরুন")+"</button>";
   html += '<div class="founder-card" style="margin-top:12px">'
-    + (safeImg(st.photo)?'<img src="'+safeImg(st.photo)+'" alt="শিক্ষার্থীর ছবি" />':'<div class="avatar-fallback">'+icon("grad","lg")+"</div>")
+    + (safeImg(st.photo)?'<img loading="lazy" decoding="async" src="'+safeImg(st.photo)+'" alt="শিক্ষার্থীর ছবি" />':'<div class="avatar-fallback">'+icon("grad","lg")+"</div>")
     + '<div><span class="chip">'+esc(classSecLabel(st.className, st.section))+'</span><h3>'+esc(st.name)+"</h3><p style='margin:2px 0 0'>রোল: "+esc(bnNum(Number(st.roll)||st.roll))+"</p></div></div>";
   if(isMyChild(st)){
     html += '<section class="card" style="margin-top:12px"><h2 class="sec-title" style="font-size:15px">'+icon("camera")+' আমার প্রোফাইল ছবি</h2>'
@@ -8820,7 +8829,7 @@ function myProfileHtml(){
   if(!me){
     return html + '<p class="dim small">কার প্রোফাইল দেখবেন বেছে নিন:</p>' + kids.map(function(x){
       return '<button type="button" class="person" data-act="profile-open" data-id="'+esc(x.id)+'">'
-        + (safeImg(x.photo)?'<img src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
+        + (safeImg(x.photo)?'<img loading="lazy" decoding="async" src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
         + "<span><b>"+esc(x.name)+"</b><small>রোল: "+esc(bnNum(Number(x.roll)||x.roll))+" • শ্রেণী: "+esc(x.className)+"</small>"+accountStatusBadgeHtml(x)+"</span>"
         + '<span class="chev">'+icon("chev")+"</span></button>";
     }).join("") + profileLogoutHtml();
@@ -8878,7 +8887,7 @@ function myChildHtml(){
   }
   html += list.map(function(x){
     return '<button type="button" class="person" data-act="mychild-open" data-id="'+esc(x.id)+'\">'
-      + (safeImg(x.photo)?'<img src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
+      + (safeImg(x.photo)?'<img loading="lazy" decoding="async" src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
       + "<span><b>"+esc(x.name)+"</b><small>রোল: "+esc(bnNum(Number(x.roll)||x.roll))+" • শ্রেণী: "+esc(x.className)+"</small></span>"
       + '<span class="chev">'+icon("chev")+"</span></button>";
   }).join("");
@@ -8994,7 +9003,7 @@ function attendanceHtml(){
   html += '<h2 class="sec-title" style="font-size:16px">'+icon("users")+' '+(isAdmin()?"সব শিক্ষার্থীর হাজিরা — নিজের তথ্য খুঁজে দেখুন":"আপনার হাজিরা")+'</h2>';
   html += list.map(function(x){
     return '<div class="person" style="cursor:default">'
-      + (safeImg(x.photo)?'<img src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
+      + (safeImg(x.photo)?'<img loading="lazy" decoding="async" src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
       + "<span><b>"+esc(x.name)+"</b><small>রোল: "+esc(bnNum(Number(x.roll)||x.roll))+" • শ্রেণী: "+esc(x.className)+"</small></span>"
       + '<span style="margin-left:auto" class="pill'+(day[x.id]==="absent"?" urgent":day[x.id]?" gold":"")+'">'+attLabel(day[x.id])+"</span></div>";
   }).join("");
@@ -9014,7 +9023,7 @@ function teachersHtml(s){
   }
   html += D.teachers.map(function(t){
     return '<div class="person" style="cursor:default">'
-      + (safeImg(t.photo)?'<img src="'+safeImg(t.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("users")+"</span>")
+      + (safeImg(t.photo)?'<img loading="lazy" decoding="async" src="'+safeImg(t.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("users")+"</span>")
       + "<span><b>"+esc(t.name)+"</b>"
       + (teacherSubjectsOf(t).length?"<small>বিষয়: "+esc(teacherSubjectsOf(t).join(", "))+"</small>":"")
       + (t.claimedClass?"<small><b>👨‍🏫 "+esc(ctLabel(t.claimedClass, t.claimedSection))+"</b></small>":"")
@@ -9137,7 +9146,10 @@ function allLessons(){
 function lessonsHtml(){
   var html='<h2 class="sec-title">'+icon("grad")+' বিষয় সমাধান — বুঝতে পারছি না</h2>';
   var myClass="";
-  if(isGuardian()){ var mine=myChildren(); if(mine.length) myClass=mine[0].className; }
+  var myClasses=[];
+  if(isGuardian()){ var mine=myChildren(); mine.forEach(function(k){ if(k.className && myClasses.indexOf(k.className)<0) myClasses.push(k.className); });
+    if(!myClasses.length){ try{ var _pc=(myProfileData()||{}).className; if(_pc) myClasses.push(_pc); }catch(e){} }
+    if(myClasses.length) myClass=myClasses[0]; }
   if(isAdmin()){
     html+='<section class="card"><h2 class="sec-title" style="font-size:15px">'+icon("plus")+' নতুন ভিডিও যোগ করুন</h2>'
       +'<form data-form="add-lesson">'
@@ -9152,9 +9164,9 @@ function lessonsHtml(){
   }
   var list=allLessons().filter(function(l){
     if(isAdmin()||isTeacher()) return true;
-    return myClass && l.className===myClass;
+    return myClasses.indexOf(l.className)>=0;
   });
-  if(myClass && !isAdmin()) html+='<p class="dim small" style="margin-top:0">শুধু আপনার ক্লাস ('+esc(myClass)+')-এর ভিডিও দেখানো হচ্ছে। যে বিষয়টা বুঝতে পারছেন না, থাম্বনেইলে চাপ দিলেই YouTube-এ ভিডিওটা খুলবে।</p>';
+  if(myClasses.length && !isAdmin()) html+='<p class="dim small" style="margin-top:0">শুধু আপনার ক্লাস ('+esc(myClasses.join(", "))+')-এর ভিডিও দেখানো হচ্ছে। যে বিষয়টা বুঝতে পারছেন না, থাম্বনেইলে চাপ দিলেই YouTube-এ ভিডিওটা খুলবে।</p>';
   if(!list.length) return html+'<div class="card empty">এখনো এই ক্লাসের কোনো ভিডিও প্রকাশ হয়নি। শীঘ্রই আসছে।</div>';
   var subjects=[]; list.forEach(function(l){ if(subjects.indexOf(l.subject||"অন্যান্য")<0) subjects.push(l.subject||"অন্যান্য"); });
   subjects.forEach(function(sub){
@@ -9163,7 +9175,7 @@ function lessonsHtml(){
       var vid=youtubeId(l.url);
       html+='<article class="notice" style="padding:0;overflow:hidden">'
         +'<a href="'+esc(l.url)+'" target="_blank" rel="noopener" style="display:block;text-decoration:none;color:inherit">'
-        +(vid?'<img src="https://img.youtube.com/vi/'+esc(vid)+'/hqdefault.jpg" alt="" style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover" />':"")
+        +(vid?'<img loading="lazy" decoding="async" src="https://img.youtube.com/vi/'+esc(vid)+'/hqdefault.jpg" alt="" style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover" />':"")
         +'<div style="padding:12px"><h3 style="font-size:15px;margin:0">'+esc(l.title)+'</h3>'
         +'<div class="meta">'+esc(l.className)+' • '+esc(l.subject||"")+' • ▶ YouTube-এ দেখুন</div></div></a>'
         +((isAdmin() && String(l.id).indexOf("builtin-")!==0)?'<div class="row-btns" style="padding:0 12px 12px"><button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="lesson" data-id="'+esc(l.id)+'" data-label="এই ভিডিওটি সরিয়ে দেবেন?">অ্যাডমিন: সরান</button></div>':"")
@@ -9436,14 +9448,38 @@ function pushTeacherResultToPrivate(rec){
    sees a teacher-published result at once, without waiting for an
    admin device to save. */
 function pushTeacherChildData(studentId){
-  var payload = childPayload(studentId);
-  if(restMode && fbDbUrl){ return confirmWrite(restPut("childData/"+studentId, payload)); }
-  if(fbRoot){ try{ return confirmWrite(fbRoot.child("childData").child(studentId).set(payload)); }catch(e){} }
-  var base = fcmDbBase();
-  if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/childData/" + studentId + ".json" + authQuery(), {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
-    })); }
-  return Promise.resolve(isLocalOnlyMode() && persistLocal());
+  /* Merge with the server copy first: a teacher device does NOT hold
+     the child's fees/other results, so a blind overwrite wiped them
+     (review 1 Jan). Union results by id, keep server fees. */
+  var mine = childPayload(studentId);
+  var write = function(payload){
+    if(restMode && fbDbUrl){ return confirmWrite(restPut("childData/"+studentId, payload)); }
+    if(fbRoot){ try{ return confirmWrite(fbRoot.child("childData").child(studentId).set(payload)); }catch(e){} }
+    var base = fcmDbBase();
+    if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/childData/" + studentId + ".json" + authQuery(), {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+      })); }
+    return Promise.resolve(isLocalOnlyMode() && persistLocal());
+  };
+  var merge = function(server){
+    var res = collectionToArray(server && server.results);
+    var seen = {}; res.forEach(function(r){ if(r && r.id) seen[r.id]=1; });
+    (mine.results||[]).forEach(function(r){ if(r && !seen[r.id]) res.unshift(r); });
+    var fees = collectionToArray(server && server.fees);
+    return write({ results:res, fees:fees.length?fees:(mine.fees||[]) });
+  };
+  if(fbRoot && !restMode){
+    return fbRoot.child("childData").child(studentId).once("value")
+      .then(function(snap){ return merge(snap.val()); })
+      .catch(function(){ return write(mine); });
+  }
+  var base2 = fcmDbBase();
+  if(base2){
+    return fetch(base2 + "/schoolApp/v1/childData/" + studentId + ".json" + authQuery(), { cache:"no-store" })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(merge).catch(function(){ return write(mine); });
+  }
+  return write(mine);
 }
 function pushTeacherLeaveToPrivate(lv){
   var payload = { id:lv.id, teacherId:lv.teacherId, teacherName:lv.teacherName, fromDate:lv.fromDate, toDate:lv.toDate, reason:lv.reason, status:lv.status, createdAt:lv.createdAt };
@@ -9785,7 +9821,7 @@ function teacherProfileCardHtml(){
   var mine = mineC ? mineC.className : "";
   return '<section class="card" style="border:2px solid var(--accent);margin-bottom:12px">'
     + '<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">'
-    + (safeImg(photo) ? '<img src="' + safeImg(photo) + '" alt="" style="width:76px;height:76px;border-radius:999px;object-fit:cover" />'
+    + (safeImg(photo) ? '<img loading="lazy" decoding="async" src="' + safeImg(photo) + '" alt="" style="width:76px;height:76px;border-radius:999px;object-fit:cover" />'
                       : '<span class="avatar-fallback" style="width:76px;height:76px;border-radius:999px">' + icon("users") + '</span>')
     + '<div style="flex:1;min-width:160px"><b style="font-size:19px">' + esc(ui.teacherName || "শিক্ষক") + '</b>'
     + '<div class="dim small">ফোন: ' + esc(teacherPhone) + '</div>'
@@ -9915,7 +9951,7 @@ function ctTeacherStudentsHtml(){
   if(!list.length) html += '<div class="card empty">এই ক্লাসে এখনো কোনো শিক্ষার্থী নেই।</div>';
   html += list.map(function(x){
     return '<button type="button" class="person" data-act="ct-open" data-id="' + esc(x.id) + '">'
-      + (safeImg(x.photo) ? '<img src="' + safeImg(x.photo) + '" alt="" />' : '<span class="avatar-fallback">' + icon("grad") + '</span>')
+      + (safeImg(x.photo) ? '<img loading="lazy" decoding="async" src="' + safeImg(x.photo) + '" alt="" />' : '<span class="avatar-fallback">' + icon("grad") + '</span>')
       + '<span><b>' + esc(x.name) + '</b><small>রোল: ' + esc(bnNum(Number(x.roll) || x.roll)) + (secLabel(x.section) ? ' • ' + esc(secLabel(x.section)) : '') + '</small></span>'
       + '<span class="chev">' + icon("chev") + '</span></button>';
   }).join("");
@@ -9949,7 +9985,7 @@ function classTeacherTabHtml(){
     var rows = (D.teachers || []).filter(function(t){ return t.claimedClass; });
     html += rows.length ? rows.map(function(t){
       return '<div class="person" style="cursor:default">'
-        + (safeImg(t.photo) ? '<img src="' + safeImg(t.photo) + '" alt="" />' : '<span class="avatar-fallback">' + icon("users") + '</span>')
+        + (safeImg(t.photo) ? '<img loading="lazy" decoding="async" src="' + safeImg(t.photo) + '" alt="" />' : '<span class="avatar-fallback">' + icon("users") + '</span>')
         + '<span><b>' + esc(t.name) + '</b><small>👨‍🏫 ' + esc(ctLabel(t.claimedClass, t.claimedSection)) + '</small></span></div>';
     }).join("") : '<div class="card empty">এখনো কোনো শিক্ষক ক্লাস নেননি।</div>';
     return html;
@@ -9970,7 +10006,7 @@ function classTeacherTabHtml(){
   ctFetchTeacherProfiles();
   var ct = ctTeacherOfClass(kid.className, kid.section);
   html += '<section class="card"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">'
-    + (ct && safeImg(ct.photo) ? '<img src="' + safeImg(ct.photo) + '" alt="" style="width:64px;height:64px;border-radius:999px;object-fit:cover" />' : "")
+    + (ct && safeImg(ct.photo) ? '<img loading="lazy" decoding="async" src="' + safeImg(ct.photo) + '" alt="" style="width:64px;height:64px;border-radius:999px;object-fit:cover" />' : "")
     + '<h2 class="sec-title" style="font-size:16px;margin:0">👨‍🏫 আপনার ক্লাস টিচার: '
     + esc(ct && ct.teacherName ? ct.teacherName : "এখনো ঠিক হয়নি") + '</h2></div>'
     + '<p class="dim small" style="margin-top:0">' + esc(classSecLabel(kid.className, kid.section)) + ' • ' + esc(kid.name)
@@ -10052,7 +10088,7 @@ function homeworkPhotosHtml(){
   var h = '<span>ছবি (ঐচ্ছিক — সর্বোচ্চ '+bnNum(HOMEWORK_PHOTOS_MAX)+'টি)</span>';
   h += '<div class="hw-photo-thumbs" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px">'
     + photos.map(function(p, i){
-        return '<span style="position:relative;display:inline-block"><img src="'+safeImg(p)+'" alt="হোমওয়ার্কের ছবি '+(i+1)+'" style="width:72px;height:72px;object-fit:cover;border-radius:10px" />'
+        return '<span style="position:relative;display:inline-block"><img loading="lazy" decoding="async" src="'+safeImg(p)+'" alt="হোমওয়ার্কের ছবি '+(i+1)+'" style="width:72px;height:72px;object-fit:cover;border-radius:10px" />'
           + '<button type="button" class="mini-btn danger" data-act="homework-photo-remove" data-idx="'+esc(i)+'\" aria-label="ছবি সরান" style="position:absolute;top:-6px;right:-6px;padding:2px 6px">✕</button></span>';
       }).join("") + '</div>';
   if(photos.length < HOMEWORK_PHOTOS_MAX){
@@ -10075,7 +10111,7 @@ function stashHomeworkDraft(){
 }
 function homeworkPhotosViewHtml(h, ph){
   return '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">' + ph.map(function(p, i){
-    return '<img src="'+safeImg(p)+'" alt="হোমওয়ার্কের ছবি '+(i+1)+'" data-act="homework-photo-view" data-id="'+esc(h.id)+'" data-idx="'+esc(i)+'\" style="width:96px;height:96px;object-fit:cover;border-radius:10px;cursor:pointer" />';
+    return '<img loading="lazy" decoding="async" src="'+safeImg(p)+'" alt="হোমওয়ার্কের ছবি '+(i+1)+'" data-act="homework-photo-view" data-id="'+esc(h.id)+'" data-idx="'+esc(i)+'\" style="width:96px;height:96px;object-fit:cover;border-radius:10px;cursor:pointer" />';
   }).join("") + '</div>';
 }
 function homeworkPhotoSheetHtml(){
@@ -10084,7 +10120,7 @@ function homeworkPhotoSheetHtml(){
   var src=ph[ui.homeworkPhotoIdx||0]||"";
   var body='<div class="sheet-scrim" data-act="sheet-scrim"><div class="sheet" role="dialog" aria-label="হোমওয়ার্কের ছবি">'
     + '<h2>📷 হোমওয়ার্কের ছবি<button type="button" class="close-x" data-act="close-sheet" aria-label="বন্ধ করুন">'+icon("x","sm")+"</button></h2>";
-  if(src) body+='<img src="'+safeImg(src)+'" alt="" style="width:100%;border-radius:12px" />';
+  if(src) body+='<img loading="lazy" decoding="async" src="'+safeImg(src)+'" alt="" style="width:100%;border-radius:12px" />';
   else body+='<p class="dim small">ছবিটি পাওয়া যায়নি।</p>';
   body+='<div class="row-btns" style="margin-top:10px"><button type="button" class="btn ghost" data-act="close-sheet">বন্ধ করুন</button></div></div></div>';
   return body;
@@ -12164,6 +12200,8 @@ function adminStatsData(){
   Object.keys(attByClass).forEach(function(c){
     var day = (D.attendance||{})[c+"|"+today] || {};
     var ids = Object.keys(day);
+    var _curIds={}; (D.students||[]).forEach(function(x){ if((x.className||"")===c) _curIds[String(x.id)]=1; });
+    ids = ids.filter(function(id){ return _curIds[String(id)]; });
     if(ids.length){ attByClass[c].taken=true; classesTaken++; }
     ids.forEach(function(id){
       if(day[id]==="present"||day[id]==="late"){ attByClass[c].present++; totPresent++; }
@@ -12400,7 +12438,7 @@ function photoPickHtml(kind, current){
   var blobSrc=(typeof photoBlobUrl!=="undefined" ? (photoBlobUrl[kind]||"") : "");
   var imgSrc=blobSrc ? esc(blobSrc) : safeImg(current);
   return '<div class="photo-pick" data-photo-kind="'+kind+'">'
-    + (imgSrc ? '<img src="'+imgSrc+'" alt="" />' : '<span class="avatar-fallback" style="width:64px;height:64px;border-radius:12px">'+icon("users")+'</span>')
+    + (imgSrc ? '<img loading="lazy" decoding="async" src="'+imgSrc+'" alt="" />' : '<span class="avatar-fallback" style="width:64px;height:64px;border-radius:12px">'+icon("users")+'</span>')
     + '<button type="button" class="btn ghost small" style="margin:0" data-act="photo-pick" data-kind="'+kind+'">🖼️ গ্যালারি / 📄 PDF</button>'
     + '<button type="button" class="btn ghost small" style="margin:0" data-photo-camera="'+kind+'">📷 ক্যামেরা</button></div>';
 }
@@ -12444,7 +12482,7 @@ function adminStudentsHtml(){
   if(!list.length && D.students.length) html += '<div class="card empty">খুঁজে কোনো শিক্ষার্থী পাওয়া যায়নি</div>';
   html += list.map(function(x){
     return '<div class="list-row">'
-      + (safeImg(x.photo)?'<img src="'+safeImg(x.photo)+'" alt="" />':"")
+      + (safeImg(x.photo)?'<img loading="lazy" decoding="async" src="'+safeImg(x.photo)+'" alt="" />':"")
       + '<div class="grow"><b>'+esc(x.name)+'</b><small>'+esc(classSecLabel(x.className, x.section))+" • রোল "+esc(bnNum(Number(x.roll)||x.roll))+'</small>'
       + (studentGuardianPhones(x).length?'<small>শিক্ষার্থীর ফোন: '+studentGuardianPhones(x).map(function(p){ return esc(p); }).join(", ")+"</small>":"")
       + guardianContactRowHtml({student: x, inThread: false})+"</div>"
@@ -12596,7 +12634,7 @@ function adminTeachersHtml(){
   if(!D.teachers.length) html += '<div class="card empty">কোনো শিক্ষক নেই।</div>';
   html += D.teachers.map(function(t){
     return '<div class="list-row">'
-      + (safeImg(t.photo)?'<img src="'+safeImg(t.photo)+'" alt="" />':"")
+      + (safeImg(t.photo)?'<img loading="lazy" decoding="async" src="'+safeImg(t.photo)+'" alt="" />':"")
       + '<div class="grow"><b>'+esc(t.name)+'</b>'+(t.claimedClass?' <span class="pill gold">👨‍🏫 '+esc(ctLabel(t.claimedClass, t.claimedSection))+'</span>':"")+'<small>'+esc(teacherListSubHtml(t))+'</small>'
       + (t.phone?'<small>ফোন: '+esc(t.phone)+"</small>":"") + (t.phone ? (teacherAccountByPhone(t.phone) ? '<small>শিক্ষক অ্যাকাউন্ট: আছে</small>' : '<small>শিক্ষক অ্যাকাউন্ট: নেই — শিক্ষককে সাইন আপ করতে বলুন</small>') : "")+"</div>"
       + (t.claimedClass && t.phone ? '<button type="button" class="mini-btn" data-act="ct-reset" data-phone="'+esc(normPhone(t.phone))+'" data-name="'+esc(t.name)+'">ক্লাস টিচার বাতিল</button>' : "")
@@ -13012,7 +13050,7 @@ function resultFilesFormHtml(){
   h+='<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px">'
     + files.map(function(f,i){
         var th=attachIsImage(f)
-          ? '<img src="'+safeImg(f.data)+'" alt="ফাইল '+(i+1)+'" style="width:72px;height:72px;object-fit:cover;border-radius:10px" />'
+          ? '<img loading="lazy" decoding="async" src="'+safeImg(f.data)+'" alt="ফাইল '+(i+1)+'" style="width:72px;height:72px;object-fit:cover;border-radius:10px" />'
           : '<span style="display:inline-flex;align-items:center;justify-content:center;width:72px;height:72px;border-radius:10px;background:#f3ead8;font-size:22px">📄</span>';
         return '<span style="position:relative;display:inline-block" title="'+esc(f.name||"ফাইল")+'">'+th
           + '<button type="button" class="mini-btn danger" data-act="result-file-remove" data-idx="'+esc(i)+'\" aria-label="ফাইল সরান" style="position:absolute;top:-6px;right:-6px;padding:2px 6px">✕</button></span>';
@@ -13157,9 +13195,9 @@ function subjectBreakdownHtml(r){
   return '<small>বিষয়: '+subs.map(function(s){ return esc(s.subject)+' '+esc(bnNum(Number(s.marks)||0))+'/'+esc(bnNum(Number(s.total)||0)); }).join(" • ")+'</small>';
 }
 function resultFilesRowHtml(r){
-  var files=Array.isArray(r.files) ? r.files.filter(function(f){ return f && safeAttachUrl(f); }) : [];
+  var files=Array.isArray(r.files) ? r.files.map(function(f,i){ return {f:f,i:i}; }).filter(function(x){ return x.f && safeAttachUrl(x.f); }) : [];
   if(!files.length) return "";
-  return '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">'+files.map(function(f,i){
+  return '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">'+files.map(function(x){ var f=x.f, i=x.i;
     var label=attachIsImage(f) ? "📷 ছবি দেখুন" : "📎 "+esc(f.name||"ফাইল");
     return '<button type="button" class="mini-btn" data-act="result-file-open" data-id="'+esc(r.id)+'" data-idx="'+esc(i)+'\">'+label+'</button>';
   }).join("")+'</div>';
@@ -13178,7 +13216,7 @@ function resultFileSheetHtml(){
     + '<h2>📎 ফাইল<button type="button" class="close-x" data-act="close-sheet" aria-label="বন্ধ করুন">'+icon("x","sm")+"</button></h2>"
     + '<p class="dim small" style="margin:0 0 10px">'+esc(r.exam||"রেজাল্ট")+' • '+esc(r.studentName||"")+"<br/>"+esc(f.name||"ফাইল")+(f.sizeKB ? " ("+esc(String(f.sizeKB))+" KB)" : "")+'</p>';
   if(attachIsImage(f)){
-    body+='<img src="'+safeImg(f.data)+'" alt="" style="width:100%;border-radius:12px" />';
+    body+='<img loading="lazy" decoding="async" src="'+safeImg(f.data)+'" alt="" style="width:100%;border-radius:12px" />';
   } else {
     body+='<p class="dim small">এই PDF ফাইলটি ফোনের ব্রাউজারে খুলবে। অ্যাপের ভিতরে (APK) চাপ দিলে ডাউনলোড শুরু হয়ে অ্যাপ থেকে বের হয়ে যেতে পারে — তাই Chrome ব্রাউজারে খুলে দেখুন।</p>'
       + '<div class="row-btns"><button type="button" class="btn" data-act="result-file-browser" data-id="'+esc(r.id)+'" data-idx="'+(ui.resultFileIdx||0)+'">ব্রাউজারে খুলুন</button></div>';
@@ -13190,9 +13228,9 @@ function findNoticeById(id){
   return (D.notices||[]).filter(function(x){ return x.id===id; })[0] || null;
 }
 function noticeFilesRowHtml(n){
-  var files=Array.isArray(n.files) ? n.files.filter(function(f){ return f && safeAttachUrl(f); }) : [];
+  var files=Array.isArray(n.files) ? n.files.map(function(f,i){ return {f:f,i:i}; }).filter(function(x){ return x.f && safeAttachUrl(x.f); }) : [];
   if(!files.length) return "";
-  return '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">'+files.map(function(f,i){
+  return '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">'+files.map(function(x){ var f=x.f, i=x.i;
     var label=attachIsImage(f) ? "📷 ছবি দেখুন" : "📎 "+esc(f.name||"ফাইল");
     return '<button type="button" class="mini-btn" data-act="notice-file-open" data-id="'+esc(n.id)+'" data-idx="'+esc(i)+'\">'+label+'</button>';
   }).join("")+'</div>';
@@ -13205,7 +13243,7 @@ function noticeFileSheetHtml(){
     + '<h2>📎 ফাইল<button type="button" class="close-x" data-act="close-sheet" aria-label="বন্ধ করুন">'+icon("x","sm")+"</button></h2>"
     + '<p class="dim small" style="margin:0 0 10px">'+esc(n.title||"নোটিশ")+"<br/>"+esc(f.name||"ফাইল")+(f.sizeKB ? " ("+esc(String(f.sizeKB))+" KB)" : "")+'</p>';
   if(attachIsImage(f)){
-    body+='<img src="'+safeImg(f.data)+'" alt="" style="width:100%;border-radius:12px" />';
+    body+='<img loading="lazy" decoding="async" src="'+safeImg(f.data)+'" alt="" style="width:100%;border-radius:12px" />';
   } else {
     body+='<p class="dim small">এই PDF ফাইলটি ফোনের ব্রাউজারে খুলবে। অ্যাপের ভিতরে (APK) চাপ দিলে ডাউনলোড শুরু হয়ে অ্যাপ থেকে বের হয়ে যেতে পারে — তাই Chrome ব্রাউজারে খুলে দেখুন।</p>'
       + '<div class="row-btns"><button type="button" class="btn" data-act="notice-file-browser" data-id="'+esc(n.id)+'" data-idx="'+(ui.noticeFileIdx||0)+'">ব্রাউজারে খুলুন</button></div>';
@@ -13332,7 +13370,7 @@ function adminSettingsHtml(){
   html += '<section class="card"><h2 class="sec-title">'+icon("landmark")+' স্কুলের তথ্য</h2>'
     + '<form data-form="settings">'
     + '<div class="photo-pick">'
-    + '<img src="'+((typeof photoBlobUrl!=="undefined" && photoBlobUrl["logo"]) ? esc(photoBlobUrl["logo"]) : (safeImg(ui.pendingLogo || s.logoUrl) || SCHOOL_LOGO))+'" alt="" style="border-radius:999px" />'
+    + '<img loading="lazy" decoding="async" src="'+((typeof photoBlobUrl!=="undefined" && photoBlobUrl["logo"]) ? esc(photoBlobUrl["logo"]) : (safeImg(ui.pendingLogo || s.logoUrl) || SCHOOL_LOGO))+'" alt="" style="border-radius:999px" />'
     + '<button type="button" class="btn ghost small" style="margin:0" data-act="photo-pick" data-kind="logo">লোগো বদলান</button><button type="button" class="btn ghost small" style="margin:0" data-photo-camera="logo">📷 ক্যামেরা</button></div>'
     + '<label class="f"><span>স্কুলের নাম (বাংলা)</span><input type="text" name="nameBn" value="'+esc(s.nameBn)+'" / aria-label="স্কুলের নাম (বাংলা)" /></label>'
     + '<label class="f"><span>নাম (English)</span><input type="text" name="nameEn" value="'+esc(s.nameEn)+'" / aria-label="নাম (English)" /></label>'
@@ -13431,7 +13469,7 @@ function adminSettingsHtml(){
     + '<li><b>Firebase Auth + rules:</b> Play Store-এ পাবলিক করার আগে Firebase কনসোলে (১) Authentication → Sign-in method → Email/Password চালু করুন, (২) Realtime Database → Rules-এ firebase-rules.json-এর নিয়মগুলো বসান (প্রথমে Rules Playground-এ যাচাই করে নিন)। তারপর সার্ভার নিজেই লগইন যাচাই করবে।</li>'
     + '</ul></section>';
   html += '<section class="card"><h2 class="sec-title">'+icon("download")+' ব্যাকআপ (JSON এক্সপোর্ট)</h2>'
-    + '<p class="dim small">সব তথ্যের (নোটিশ, শিক্ষার্থী, শিক্ষক, হাজিরা, রেজাল্ট, ফি) একটা ব্যাকআপ ফাইল রেখে দিন — কিছু নষ্ট হলেও এটা দিয়ে ফিরিয়ে আনা যাবে। <b>ব্যাকআপ ডাউনলোড করুন</b> চাপ দিলে ফাইলটা ফোনের Downloads ফোল্ডারে যাবে। <b>শেয়ার করুন</b> দিয়ে WhatsApp/Drive-এ পাঠিয়ে রাখতে পারবেন। ব্যাকআপে ফোন নম্বরও থাকে, তাই এটা অন্য কারো সাথে শেয়ার করবেন না।</p>'
+    + '<p class="dim small">সব তথ্যের (নোটিশ, শিক্ষার্থী, শিক্ষক, হাজিরা, রেজাল্ট, ফি) একটা ব্যাকআপ ফাইল রেখে দিন — কিছু নষ্ট হলে এই ফাইল দিয়ে তথ্য ফিরিয়ে আনার ব্যবস্থা করা যাবে — ফাইলটা যত্নে রাখুন, আর ফিরিয়ে আনতে হলে আগে জানাবেন। <b>ব্যাকআপ ডাউনলোড করুন</b> চাপ দিলে ফাইলটা ফোনের Downloads ফোল্ডারে যাবে। <b>শেয়ার করুন</b> দিয়ে WhatsApp/Drive-এ পাঠিয়ে রাখতে পারবেন। ব্যাকআপে ফোন নম্বরও থাকে, তাই এটা অন্য কারো সাথে শেয়ার করবেন না।</p>'
     + '<div class="row-btns"><button type="button" class="btn gold" data-act="export-backup">'+icon("download","sm")+' ব্যাকআপ ডাউনলোড করুন</button><button type="button" class="btn" data-act="share-backup">📤 ব্যাকআপ শেয়ার করুন</button><button type="button" class="btn" data-act="copy-backup">📋 ব্যাকআপ কপি করুন</button></div>'
     + (ui.showBackupBox ? '<p class="dim small" style="margin:10px 0 6px">নিচের বাক্সে পুরো ব্যাকআপটা আছে — বাক্সে চাপ ধরে <b>Select all → Copy</b> করে নোটসে পেস্ট করে রাখুন।</p><textarea id="backupBoxText" readonly style="width:100%;min-height:160px;font-size:12px" aria-label="ব্যাকআপ লেখা">'+esc(backupBoxText)+'</textarea>' : "")
     + '</section>';
@@ -13856,6 +13894,7 @@ document.addEventListener("click", function(e){
   else if(act==="toggle-theme"){ toggleTheme(); }
   else if(act==="close-menu"){ ui.menuOpen=false; render(); }
   else if(act==="goto"){
+    if(!ui.menuOpen && ui.tab===el.getAttribute("data-tab")){ window.scrollTo(0,0); return; }
     var wasMenuOpen = ui.menuOpen;
     ui.tab=el.getAttribute("data-tab"); ui.menuOpen=false; ui.studentDetailId=null; ui.myChildId=null;
     if(ui.tab!=="guardianmsg") stopGuardianChatPoll();
@@ -13923,7 +13962,7 @@ document.addEventListener("click", function(e){
     }
     else if(fbPub && fbReady){
       try{
-        fbPub.once("value").then(function(snap){ var v=snap.val(); if(v&&v.settings){ var ka=D.admins, kg=D.guardians||[], kau=D.adminUids||{}, kp=privateData(D).phones, ksp=privateData(D).studentPrivate, kc=D.complaints||[], kr=privLoaded?(D.results||[]):[], kf=privLoaded?(D.fees||[]):[], kt=D.teacherAccounts||[], kq=D.quizzes||[], kqa=privLoaded?(D.quizAttempts||[]):[]; D=v; D.admins=ka; D.guardians=kg; D.adminUids=kau; D.complaints=kc; D.results=kr; D.fees=kf; D.teacherAccounts=kt; D.quizzes=kq; D.quizAttempts=kqa; D.students.forEach(function(s){ delete s.guardianPhone; delete s.guardianPhones; delete s.fatherName; delete s.motherName; delete s.idNumber; if(kp["s_"+s.id]!==undefined && kp["s_"+s.id]!==null) restoreStudentPhones(s, kp["s_"+s.id]); var sp2=sessionPhone?ksp["s_"+s.id]:null; if(sp2){ s.fatherName=sp2.fatherName||""; s.motherName=sp2.motherName||""; s.idNumber=sp2.idNumber||""; } }); D.teachers.forEach(function(t){ delete t.phone; if(kp["t_"+t.id]) t.phone=kp["t_"+t.id]; }); persistLocal(); } finishRefresh(true); }, function(){ finishRefresh(false); });
+        fbPub.once("value").then(function(snap){ var v=snap.val(); if(v&&v.settings){ var ka=D.admins, kg=D.guardians||[], kau=D.adminUids||{}, kp=privateData(D).phones, ksp=privateData(D).studentPrivate, kc=D.complaints||[], kr=privLoaded?(D.results||[]):[], kf=privLoaded?(D.fees||[]):[], kt=D.teacherAccounts||[], kq=D.quizzes||[], kqa=privLoaded?(D.quizAttempts||[]):[]; D=v; try{ normalizeDatasetShapes(D); }catch(e){} D.admins=ka; D.guardians=kg; D.adminUids=kau; D.complaints=kc; D.results=kr; D.fees=kf; D.teacherAccounts=kt; D.quizzes=kq; D.quizAttempts=kqa; D.students.forEach(function(s){ delete s.guardianPhone; delete s.guardianPhones; delete s.fatherName; delete s.motherName; delete s.idNumber; if(kp["s_"+s.id]!==undefined && kp["s_"+s.id]!==null) restoreStudentPhones(s, kp["s_"+s.id]); var sp2=sessionPhone?ksp["s_"+s.id]:null; if(sp2){ s.fatherName=sp2.fatherName||""; s.motherName=sp2.motherName||""; s.idNumber=sp2.idNumber||""; } }); D.teachers.forEach(function(t){ delete t.phone; if(kp["t_"+t.id]) t.phone=kp["t_"+t.id]; }); persistLocal(); } finishRefresh(true); }, function(){ finishRefresh(false); });
       }catch(e){ finishRefresh(false); }
     }
     else finishRefresh(true);
@@ -14077,6 +14116,7 @@ document.addEventListener("click", function(e){
   else if(act==="dq-player"){ ui.dqStudentId=el.getAttribute("data-id"); render(); }
   else if(act==="dq-exit"){ dqExitQuiz(); }
   else if(act==="dq-popup-close"){ dqClosePopup(); }
+  else if(act==="dq-popup-scrim"){ if(e.target===el) dqClosePopup(); }
   else if(act==="student-open"){ ui.studentDetailId=el.getAttribute("data-id"); render(); window.scrollTo(0,0); }
   else if(act==="student-back"){ ui.studentDetailId=null; render(); }
   else if(act==="mychild-open"){
@@ -14608,16 +14648,22 @@ document.addEventListener("input", function(e){
   if(el.getAttribute && el.getAttribute("data-input")==="student-search"){
     ui.studentSearch=el.value;
     var pos=el.selectionStart;
-    renderTabSwitch();
-    var again=document.querySelector('[data-input="student-search"]');
-    if(again){ again.focus(); try{ again.setSelectionRange(pos,pos); }catch(err){} }
+    clearTimeout(window._searchT);
+    window._searchT=setTimeout(function(){
+      renderTabSwitch();
+      var again=document.querySelector('[data-input="student-search"]');
+      if(again){ again.focus(); try{ again.setSelectionRange(pos,pos); }catch(err){} }
+    },180);
   }
   else if(el.getAttribute && el.getAttribute("data-input")==="mychild-search"){
     ui.myChildSearch=el.value;
     var pos2=el.selectionStart;
-    renderTabSwitch();
-    var again2=document.querySelector('[data-input="mychild-search"]');
-    if(again2){ again2.focus(); try{ again2.setSelectionRange(pos2,pos2); }catch(err){} }
+    clearTimeout(window._searchT);
+    window._searchT=setTimeout(function(){
+      renderTabSwitch();
+      var again2=document.querySelector('[data-input="mychild-search"]');
+      if(again2){ again2.focus(); try{ again2.setSelectionRange(pos2,pos2); }catch(err){} }
+    },180);
   }
   else if(el.getAttribute && el.getAttribute("data-input")==="student-guardian-phone"){
     /* Multi-number editor: store the typed value only — no re-render
@@ -14629,9 +14675,12 @@ document.addEventListener("input", function(e){
   else if(el.getAttribute && el.getAttribute("data-input")==="admin-student-search"){
     ui.adminStudentSearch=el.value;
     var pos3=el.selectionStart;
-    renderTabSwitch();
-    var again3=document.querySelector('[data-input="admin-student-search"]');
-    if(again3){ again3.focus(); try{ again3.setSelectionRange(pos3,pos3); }catch(err){} }
+    clearTimeout(window._searchT);
+    window._searchT=setTimeout(function(){
+      renderTabSwitch();
+      var again3=document.querySelector('[data-input="admin-student-search"]');
+      if(again3){ again3.focus(); try{ again3.setSelectionRange(pos3,pos3); }catch(err){} }
+    },180);
   }
 });
 
@@ -14880,7 +14929,7 @@ function handlePhotoFile(file){
   }
   /* Success path (canvas route + FileReader fallback below) goes through
      the shared applyPickedPhotoUrl(kind, url). */
-  fileToDataUrl(file).then(function(url){ markPhotoDone(); if(isProfileKind && photoPickSeq[kind]!==mySeq) return; applyPickedPhotoUrl(kind, url); }).catch(function(){
+  fileToDataUrl(file, isProfileKind?384:800).then(function(url){ markPhotoDone(); if(isProfileKind && photoPickSeq[kind]!==mySeq) return; applyPickedPhotoUrl(kind, url); }).catch(function(){
     if(isProfileKind && photoPickSeq[kind]!==mySeq) return; /* superseded by a newer pick */
     /* Canvas decode failed (unusual format, huge image, canvas OOM):
        fall back to the raw file as a data URL — no 800px compression,
@@ -15437,6 +15486,7 @@ document.addEventListener("submit", function(e){
     }
     else if(slRes==="ambiguous") toast("একাধিক মিল পাওয়া গেছে — অ্যাডমিনের সাথে যোগাযোগ করুন");
     else if(slRes==="already") toast("এই তথ্যটি ইতিমধ্যে আপনার সাথে যুক্ত আছে");
+    else if(slRes==="needs-admin") toast("এই শিক্ষার্থীর সঙ্গে আগেই নম্বর যুক্ত আছে — নতুন নম্বর যুক্ত করতে অ্যাডমিনের সাথে যোগাযোগ করুন");
     else if(slRes==="full") toast("এই শিক্ষার্থীর সাথে ইতিমধ্যে সর্বোচ্চ ৪টি নম্বর যুক্ত আছে — অ্যাডমিনের সাথে যোগাযোগ করুন");
     else toast("তথ্য যুক্ত করা যায়নি — আবার চেষ্টা করুন");
   }
@@ -15567,6 +15617,8 @@ document.addEventListener("submit", function(e){
   }
   else if(kind==="result"){
     var rSt = findStudent(v("studentId"));
+    if(!rSt){ var _rm=(D.students||[]).filter(function(x){ return String(x.className||"")===String(v("resultClass")||"") && String(x.roll||"").trim()===String(v("roll")||"").trim() && v("roll"); }); if(_rm.length===1) rSt=_rm[0]; }
+    if(!rSt){ toast("তালিকা থেকে শিক্ষার্থী বাছুন — না হলে রেজাল্ট শিক্ষার্থীর কাছে যাবে না"); return; }
     var rName = v("studentName") || (rSt ? rSt.name : "");
     var rRoll = v("roll") || (rSt ? String(rSt.roll||"") : "");
     if(!rName){ toast("শিক্ষার্থীর নাম লিখুন বা তালিকা থেকে বাছুন"); return; }
@@ -15577,7 +15629,7 @@ document.addEventListener("submit", function(e){
     var rSubs = subjectSums("result");
     var rMarks = rSubs.subs.length ? rSubs.marks : (Number(v("marks"))||0);
     var rTotal = rSubs.subs.length ? rSubs.total : (Number(v("total"))||0);
-    var rRec = { id:uid(), studentId:v("studentId"), studentName:rName, roll:rRoll, className:v("resultClass")||"", exam:v("exam"), marks:rMarks, total:rTotal, grade:v("grade"), createdAt:new Date().toISOString() };
+    var rRec = { id:uid(), studentId:rSt.id, studentName:rName, roll:rRoll, className:v("resultClass")||"", exam:v("exam"), marks:rMarks, total:rTotal, grade:v("grade"), createdAt:new Date().toISOString() };
     if(rSubs.subs.length) rRec.subjects = rSubs.subs;
     var rFiles = (ui.pendingResultFiles||[]).filter(Boolean).slice(0, RESULT_FILES_MAX);
     if(rFiles.length) rRec.files = rFiles;
@@ -15617,11 +15669,13 @@ document.addEventListener("submit", function(e){
   }
   else if(kind==="fee"){
     var fSt = findStudent(v("studentId"));
+    if(!fSt){ var _fm=(D.students||[]).filter(function(x){ return String(x.className||"")===String(v("feeClass")||"") && String(x.roll||"").trim()===String(v("roll")||"").trim() && v("roll"); }); if(_fm.length===1) fSt=_fm[0]; }
+    if(!fSt){ toast("তালিকা থেকে শিক্ষার্থী বাছুন — না হলে ফি-এর হিসাব শিক্ষার্থীর কাছে যাবে না"); return; }
     var fName = v("studentName") || (fSt ? fSt.name : "");
     var fRoll = v("roll") || (fSt ? String(fSt.roll||"") : "");
     if(!fName){ toast("শিক্ষার্থীর নাম লিখুন বা তালিকা থেকে বাছুন"); return; }
     if(!fRoll){ toast("রোল নম্বর লিখুন"); return; }
-    D.fees.unshift({ id:uid(), studentId:v("studentId"), studentName:fName, roll:fRoll, className:v("feeClass")||"", month:v("month"), amount:Number(v("amount"))||0, status:v("status")||"paid", createdAt:new Date().toISOString() });
+    D.fees.unshift({ id:uid(), studentId:fSt.id, studentName:fName, roll:fRoll, className:v("feeClass")||"", month:v("month"), amount:Number(v("amount"))||0, status:v("status")||"paid", createdAt:new Date().toISOString() });
     render(); toastAfter(save(), "ফি-এর হিসাব সংরক্ষণ হয়েছে");
   }
   else if(kind==="add-lesson"){
