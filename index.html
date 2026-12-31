@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2200-msgdelivery" />
+<meta name="app-version" content="20261231-2230-msgtab-delete" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1842,7 +1842,9 @@ function mergeGuardianMessages(localMap, freshMap, baseMap){
       if(bb && fb[id]!==undefined && stableSig(lb[id])===stableSig(bb[id]) && stableSig(fb[id])!==stableSig(bb[id])){ bucket[id]=cloneJson(fb[id]); return; }
       bucket[id]=lb[id];
     });
+    var _tomb = (typeof gmDeletedIds==="function") ? gmDeletedIds() : [];
     Object.keys(fb).forEach(function(id){
+      if(_tomb.indexOf(String(id))>=0) return; /* admin deleted it — never resurrect */
       if(lb[id]!==undefined) return;
       if(bb && bb[id]!==undefined) return;
       bucket[id]=cloneJson(fb[id]);
@@ -4337,13 +4339,27 @@ function deleteGuardianMessageFromPrivate(ph, id){
   var base = fcmDbBase();
   if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/private/guardianMessages/" + ph + "/" + id + ".json" + authQuery(), { method: "DELETE" })); }
 }
+var GM_DELETED_KEY = "school-gm-deleted-ids";
+function gmDeletedIds(){
+  try{ var v = JSON.parse(localStorage.getItem(GM_DELETED_KEY)||"[]"); return Array.isArray(v)?v:[]; }catch(e){ return []; }
+}
 function deleteGuardianMessage(id){
-  var foundPh = "";
+  /* Delete EVERY bucket copy (admin বার্তা lives in all linked
+     numbers' buckets) on the server too — deleting only one copy
+     let the others resurrect on the next sync (31 Dec). A local
+     tombstone stops a slow sync bringing it back meanwhile. */
+  var phones = [];
   Object.keys(D.guardianMessages || {}).forEach(function(ph){
     var bucket = D.guardianMessages[ph];
-    if(bucket && bucket[id]){ foundPh = ph; delete bucket[id]; }
+    if(bucket && bucket[id]){ phones.push(ph); delete bucket[id]; }
   });
-  if(foundPh) deleteGuardianMessageFromPrivate(foundPh, id);
+  try{
+    var del = gmDeletedIds();
+    if(del.indexOf(String(id))<0) del.push(String(id));
+    localStorage.setItem(GM_DELETED_KEY, JSON.stringify(del.slice(-200)));
+  }catch(e){}
+  phones.forEach(function(ph){ deleteGuardianMessageFromPrivate(ph, id); });
+  return phones.length;
 }
 function guardianMessageCardHtml(m, canDelete){
   var html = '<article class="notice"><h3 style="font-size:15px">'+esc(m.studentName||"শিক্ষার্থী")
@@ -4409,6 +4425,7 @@ function waThreadHtml(items){
     if(dk && dk !== lastDay){ html += '<div class="wa-day">'+esc(waDayLabel(t.m.createdAt))+'</div>'; lastDay = dk; }
     if(t.bot === "a") html += helpBotBubbleHtml(t.m);
     else html += guardianChatBubbleHtml(t.m, !!t.own);
+    if(t.delId) html += '<div style="align-self:flex-end"><button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="guardianmsg" data-id="'+esc(t.delId)+'" data-label="এই বার্তাটি মুছে ফেলবেন?">মুছুন</button></div>';
   });
   return html + '</div>';
 }
@@ -4551,7 +4568,7 @@ function adminGuardianMessagesHtml(){
     if(!thread.length){
       th += '<div class="card empty">এই শিক্ষার্থীর সঙ্গে এখনো কোনো বার্তা নেই।</div>';
     } else {
-      th += waThreadHtml(thread.map(function(m){ return { m:m, own: gmDirection(m)==="admin" }; }));
+      th += waThreadHtml(thread.map(function(m){ return { m:m, own: gmDirection(m)==="admin", delId: m.id }; }));
     }
     th += '<p class="dim small" style="margin:10px 0 6px">তৈরি বার্তা (চাপলেই নিচের বাক্সে বসে যাবে):</p>'
       + '<div class="row-btns" style="flex-wrap:wrap">'
@@ -6806,7 +6823,7 @@ function mainContentHtml(s){
   /* Pending/rejected self-registered students see ONLY the approval
      screen (photo add + logout) — no student data until accepted. */
   var _appr = (typeof myApprovalState==="function") ? myApprovalState() : "approved";
-  if(_appr!=="approved" && ui.tab!=="admin") return approvalGateHtml(_appr);
+  if(_appr!=="approved" && ui.tab!=="admin" && ui.tab!=="guardianmsg" && ui.tab!=="complaints") return approvalGateHtml(_appr); /* বার্তা/অভিযোগ pending ছাত্রেরও খোলা — admin-এর সঙ্গে যোগাযোগ আটকানো যাবে না (31 Dec) */
   if(ui.tab==="home") html += homeHtml(s);
   else if(ui.tab==="students") html += studentsHtml();
   else if(ui.tab==="attendance") html += attendanceHtml();
@@ -6932,6 +6949,7 @@ function tabbarHtml(){
   return '<nav class="tabs" aria-label="প্রধান মেনু"><div class="wrap tabs-in">'
     + tabs.map(function(t){
       var badge = "";
+      if(t[0]==="guardianmsg" && isGuardian() && !isAdmin()){ var _gu = guardianUnreadCount(); if(_gu>0) badge = ' <span class="unread-pill">'+bnNum(_gu)+'</span>'; }
       if(isAdmin()){
         if(t[0]==="opinions"){ var _ou = opinionsUnreadCount(); if(_ou>0) badge = ' <span class="unread-pill">'+bnNum(_ou)+'</span>'; }
         else if(t[0]==="complaints"){ var _cu = complaintsUnreadCount(); if(_cu>0) badge = ' <span class="unread-pill">'+bnNum(_cu)+'</span>'; }
@@ -7008,6 +7026,16 @@ function homeHtml(s){
       + '<div class="row-btns" style="justify-content:center"><button type="button" class="btn gold" style="font-size:18px;padding:12px 26px" data-act="goto" data-tab="dailyquiz">🎡 কুইজ খেলুন</button></div></div>';
   }
 
+  /* বার্তা — big home card for students: the বার্তা tab sits in the
+     scrolling tab bar and students kept missing it / could not get
+     in (31 Dec). One tap opens the thread. */
+  if(isGuardian() && !isAdmin()){
+    var _unread = guardianUnreadCount();
+    html += '<div class="card" style="border:3px solid #00a884;background:#e7f8f1;margin-bottom:14px;padding:16px;text-align:center">'
+      + '<div style="font-size:24px;font-weight:800;line-height:1.3;color:#075e54">💬 বার্তা</div>'
+      + '<p style="margin:8px 0 12px;color:#128c7e">' + (_unread>0 ? 'অ্যাডমিনের নতুন বার্তা এসেছে ('+bnNum(_unread)+'টি) — চাপ দিয়ে দেখুন!' : 'অ্যাডমিনের সঙ্গে সরাসরি কথা বলুন — চাপ দিলেই বার্তা খুলবে।') + '</p>'
+      + '<div class="row-btns" style="justify-content:center"><button type="button" class="btn gold" style="font-size:18px;padding:12px 26px" data-act="goto" data-tab="guardianmsg">💬 বার্তা খুলুন</button></div></div>';
+  }
   /* বিষয় সমাধান — big home card like the weekly quiz: own class's
      latest lesson videos with thumbnails right on the notice panel. */
   if(isGuardian() || isTeacher() || isAdmin()){
@@ -12275,6 +12303,7 @@ document.addEventListener("click", function(e){
       render(); toast("অভিযোগটি আপনার ফোন থেকে মুছে ফেলা হয়েছে");
       return;
     }
+    else if(cd.kind==="guardianmsg") deleteGuardianMessage(cd.id);
     else if(cd.kind==="deletion") D.deletionRequests=(D.deletionRequests||[]).filter(function(r){ return r.id!==cd.id; });
     else if(cd.kind==="guardian"){
       D.guardians=(D.guardians||[]).filter(function(g){ return normPhone(g.phone)!==normPhone(cd.id); });
@@ -12357,7 +12386,7 @@ document.addEventListener("click", function(e){
       }
     }
   }
-  else if(act==="gm-open-thread"){ ui.adminSection = "guardianmsg"; ui.gmThread = el.getAttribute("data-phone")||""; render(); }
+  else if(act==="gm-open-thread"){ ui.adminSection = "guardianmsg"; ui.gmThread = el.getAttribute("data-phone")||""; if(ui.tab!=="admin") ui.tab="guardianmsg"; ui.menuOpen=false; render(); window.scrollTo(0,0); }
   else if(act==="gm-close-thread"){ ui.gmThread = null; render(); }
   else if(act==="gm-copy-phone"){
     var gphn=el.getAttribute("data-phone")||"";
