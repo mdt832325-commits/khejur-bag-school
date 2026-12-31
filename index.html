@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2230-msgtab-delete" />
+<meta name="app-version" content="20261231-2245-msgtabfix" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -4461,6 +4461,75 @@ function helpBotBubbleHtml(m){
     + '<div class="wa-text">'+esc(m.text||"")+'</div>'
     + '</div></div>';
 }
+/* ---------------- সাহায্য বট (help bot) ----------------
+   The guardian's বার্তা tab answers the most common questions
+   instantly, on this phone only — it is NOT a real AI, it only
+   matches pre-written answers (HELP_FAQS). A question the bot
+   answers is NEVER written to Firebase: it stays in the in-memory
+   list helpBotLocal, so the admin never sees it, it never appears
+   in the admin's conversation list, never changes any unread count
+   and never buzzes the admin. A question with no match goes to the
+   admin exactly as before (direction "guardian").
+   Matching: single-word keys match a word START (so "রেজাল্টটা"
+   matches "রেজাল্ট" but "অফিস" never matches "ফি" and "ফিরে"
+   never matches "ফি" — very short keys, 2 chars or less, match
+   whole words only); multi-word keys match as a phrase. Score =
+   number of matched keys; best score wins, first best on ties. */
+var HELP_FAQS = [
+  { keys:["রেজাল্ট","ফলাফল","পরীক্ষার ফল","রেজালট"], answer:"'রেজাল্ট ও ফি' ট্যাবে যান — সেখানে নিজের রেজাল্ট ও ফি দেখতে পাবেন। দেখতে শিক্ষার্থী লগইন করতে হবে (আপনার ফোন নম্বর + পাসওয়ার্ড)।" },
+  { keys:["হাজিরা","হাজির","উপস্থিতি"], answer:"'হাজিরা' ট্যাবে যান — সেখানে আপনার ক্লাসের হাজিরা দেখতে পাবেন। দেখতে শিক্ষার্থী লগইন করতে হবে।" },
+  { keys:["ফি","বেতন","ফিস"], answer:"'রেজাল্ট ও ফি' ট্যাবে যান — সেখানে মাসিক ফি ও কত বাকি আছে দেখতে পাবেন। দেখতে শিক্ষার্থী লগইন করতে হবে।" },
+  { keys:["পাসওয়ার্ড","পাসওয়ার্ড"], answer:"অ্যাকাউন্ট খোলার সময় ইমেইল দিয়ে থাকলে লগইন পর্দায় 'পাসওয়ার্ড ভুলে গেছি' চাপলে রিসেট লিংক আসবে। ইমেইল না দিয়ে থাকলে অ্যাডমিনকে বলুন — অ্যাডমিন আপনার পাসওয়ার্ড রিসেট করে দেবেন। আর লগইন করা থাকলে উপরের ⋮ মেনু থেকে 'পাসওয়ার্ড পরিবর্তন করুন' চাপলেই নিজে বদলে নিতে পারবেন।" },
+  { keys:["লগইন","লগ ইন","ঢুকতে পারছি না","খুলতে পারছি না","সাইন ইন"], answer:"অ্যাডমিন আপনার রেকর্ডে যে ফোন নম্বর বসিয়েছেন, সেই নম্বর + পাসওয়ার্ড দিয়ে লগইন করতে হবে। নম্বরটি যুক্ত না থাকলে অ্যাডমিনকে বলুন — অ্যাডমিন আপনার নম্বরটি রেকর্ডে যুক্ত করে দিলেই লগইন হবে।" },
+  { keys:["নোটিশ","নোটিস","বিজ্ঞপ্তি"], answer:"'নোটিশ' ট্যাবে যান — সব নোটিশ সেখানে থাকে। জরুরি নোটিশ অ্যাপের নিচের লাল বারে ভেসে ওঠে।" },
+  { keys:["রুটিন","সময়সূচি"], answer:"'ক্লাস রুটিন' ট্যাবে যান — সেখানে সপ্তাহের ক্লাসের সময়সূচি দেখতে পাবেন।" },
+  { keys:["হোমওয়ার্ক","হোম ওয়ার্ক","বাড়ির কাজ"], answer:"'হোমওয়ার্ক' ট্যাবে যান — শিক্ষক যে বাড়ির কাজ দিয়েছেন তা সেখানে থাকে।" },
+  { keys:["পরীক্ষা","পরিক্ষা","সিলেবাস"], answer:"'পরীক্ষা' ট্যাবে যান — পরীক্ষার রুটিন ও সিলেবাস সেখানে থাকে।" },
+  { keys:["শিক্ষকের বার্তা","শিক্ষক বার্তা","শিক্ষক মেসেজ","স্যারের বার্তা"], answer:"'শিক্ষক বার্তা' ট্যাবে যান — অ্যাডমিনের পাঠানো শিক্ষকদের বার্তা সেখানে থাকে।" },
+  { keys:["কুইজ","কুইজ প্রতিযোগিতা"], answer:"'কুইজ প্রতিযোগিতা' ট্যাবে যান — খেলার আগে নাম, ফোন, বয়স ও রোল দিয়ে নিবন্ধন করুন, তারপর কুইজ বেছে 'খেলুন' চাপুন।" },
+  { keys:["আপডেট","নতুন ভার্সন","নতুন সংস্করণ"], answer:"অ্যাপ খুললেই নতুন নোটিশ, হাজিরা ও বার্তা নিজে চলে আসে — আলাদা করে কিছু করতে হয় না। নতুন APK এলে অ্যাপের উপরে সোনালি আপডেট কার্ড আসবে, সেখান থেকে আপডেট করুন।" },
+  { keys:["তথ্য মুছে","মুছে ফেলতে","তথ্য মুছতে","ডিলিট"], answer:"'প্রাইভেসি পলিসি' ট্যাবে গিয়ে নিচের 'তথ্য মুছে ফেলার অনুরোধ' ফর্মটি পূরণ করুন — অনুরোধটি শুধু অ্যাডমিন দেখতে পাবেন।" },
+  { keys:["অ্যাডমিনের সাথে যোগাযোগ","অ্যাডমিনের সাথে কথা","অ্যাডমিনকে কিভাবে","অ্যাডমিনের নম্বর","অ্যাডমিনের ফোন"], answer:"এই 'বার্তা' ট্যাবেই অ্যাডমিনকে লিখুন — অ্যাডমিন উত্তর দিলে এখানেই দেখতে পাবেন। জরুরি কিছু হলে অ্যাডমিনকে সরাসরি ফোন করুন।" },
+  { keys:["মতামত","অভিযোগ"], answer:"'মতামত' ট্যাবে আপনার মতামত লিখুন, আর কোনো অভিযোগ থাকলে 'অভিযোগ' ট্যাবে লিখুন — দুটোই অ্যাডমিন দেখেন।" }
+];
+var HELP_BOT_CHIPS = ["রেজাল্ট কই দেখবো?","হাজিরা কই?","ফি কত বাকি?","পাসওয়ার্ড ভুলে গেছি","নোটিশ কই?"];
+/* In-memory only: bot-answered questions live here, never in D and
+   never in Firebase — a reload clears them, which is fine: the
+   guardian can ask again and the bot answers again. */
+var helpBotLocal = [];
+var helpBotSeq = 0;
+function helpBotNormalize(text){
+  return String(text||"").replace(/[^\u0980-\u09FFa-zA-Z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+function helpBotKeyMatches(q, words, k){
+  var kk = helpBotNormalize(k);
+  if(!kk) return false;
+  if(kk.indexOf(" ") >= 0) return q.indexOf(kk) >= 0;
+  var i;
+  if(kk.length <= 2){
+    for(i=0;i<words.length;i++){ if(words[i] === kk) return true; }
+    return false;
+  }
+  for(i=0;i<words.length;i++){ if(words[i].indexOf(kk) === 0) return true; }
+  return false;
+}
+function helpBotFindAnswer(text){
+  var q = helpBotNormalize(text);
+  if(!q) return "";
+  var words = q.split(" ");
+  var best = "", bestScore = 0;
+  HELP_FAQS.forEach(function(f){
+    var score = 0;
+    f.keys.forEach(function(k){ if(helpBotKeyMatches(q, words, k)) score++; });
+    if(score > bestScore){ bestScore = score; best = f.answer; }
+  });
+  return best;
+}
+function helpBotAddLocal(question, answer){
+  var now = new Date().toISOString();
+  helpBotLocal.push({ id:"botq-" + (++helpBotSeq), text:question, bot:"q", createdAt:now });
+  helpBotLocal.push({ id:"bota-" + (++helpBotSeq), text:answer, bot:"a", createdAt:now });
+}
 function guardianMessagesHtml(){
   var html = '<h2 class="sec-title">'+icon("chat")+' বার্তা</h2>';
   if(isAdmin()){
@@ -6824,6 +6893,11 @@ function mainContentHtml(s){
      screen (photo add + logout) — no student data until accepted. */
   var _appr = (typeof myApprovalState==="function") ? myApprovalState() : "approved";
   if(_appr!=="approved" && ui.tab!=="admin" && ui.tab!=="guardianmsg" && ui.tab!=="complaints") return approvalGateHtml(_appr); /* বার্তা/অভিযোগ pending ছাত্রেরও খোলা — admin-এর সঙ্গে যোগাযোগ আটকানো যাবে না (31 Dec) */
+  /* A render error in one tab must NEVER leave the previous tab's
+     page on screen under the new tab's highlight (31 Dec: বার্তা tab
+     lit, রেজাল্ট page still showing — help-bot definitions had been
+     deleted, guardianMessagesHtml threw). Show an error card. */
+  try{
   if(ui.tab==="home") html += homeHtml(s);
   else if(ui.tab==="students") html += studentsHtml();
   else if(ui.tab==="attendance") html += attendanceHtml();
@@ -6843,6 +6917,13 @@ function mainContentHtml(s){
   else if(ui.tab==="complaints") html += complaintsHtml();
   else if(ui.tab==="privacy") html += privacyHtml();
   else if(ui.tab==="admin") html += adminHtml();
+  }catch(e){
+    try{ console.error("tab render failed", ui.tab, e); }catch(_e){}
+    html = '<section class="card" style="text-align:center;padding:28px 18px"><div style="font-size:40px;margin-bottom:8px">⚠️</div>'
+      + '<h2 class="sec-title" style="justify-content:center">এই পেজটা খুলতে সমস্যা হচ্ছে</h2>'
+      + '<p class="dim">অ্যাপটা বন্ধ করে আবার খুলুন। তবু না হলে অ্যাডমিনকে জানান।</p>'
+      + '<button type="button" class="btn gold" data-act="refresh">🔄 আবার দেখুন</button></section>';
+  }
   if(ui.tab!=="admin" && ui.confirmDelete) html += confirmDeleteHtml();
   if(ui.tab!=="admin"){
     html += shareCardHtml();
@@ -8493,7 +8574,7 @@ function complaintsHtml(){
         ? '<label class="f"><span>মোবাইল নম্বর (আপনার লগইন নম্বর — উত্তর এই নম্বরেই আসবে)</span><input type="tel" name="phone" value="'+esc(normPhone(guardianPhone))+'" readonly aria-label="মোবাইল নম্বর" /></label>'
         : '<label class="f"><span>মোবাইল নম্বর (উত্তর পেতে লগইন নম্বরটাই দিন)</span><input type="tel" name="phone" placeholder="01…" aria-label="মোবাইল নম্বর" /></label>')
     + '<label class="f"><span>আপনার ক্লাস</span><select name="className" aria-label="আপনার ক্লাস"><option value="">সাধারণ অভিযোগ</option>'
-    + D.classes.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+"</option>"; }).join("") + "</select></label>"
+    + (D.classes||[]).map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+"</option>"; }).join("") + "</select></label>"
     + '<label class="f"><span>আপনার অভিযোগ</span><textarea name="text" required placeholder="সমস্যাটা বিস্তারিত লিখুন…" aria-label="আপনার অভিযোগ"></textarea></label>'
     + '<button type="submit" class="btn wide">অভিযোগ পাঠান</button></form></section>';
   if(typeof fbAuthUser!=="undefined" && !fbAuthUser) html += '<div class="card empty" style="border:2px solid var(--danger)">⚠️ উত্তর দেখতে শিক্ষার্থী হিসেবে আবার লগইন করুন — লগইন ছাড়া সার্ভার উত্তর দেবে না।</div>';
