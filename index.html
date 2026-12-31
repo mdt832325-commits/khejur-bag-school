@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2355-classteacher" />
+<meta name="app-version" content="20261231-2400-blankfix" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1446,15 +1446,45 @@ var authAvailable = true;
 var authMode = "fallback"; // "auth" once signed in via Firebase Auth
 var adminUidPromoteDone = false;
 
+/* Firebase turns sparse arrays into objects (a student opinion
+   written as public/opinions/<id> makes opinions an object beside
+   the numeric keys). Any collection reaching render() in object
+   shape threw (.filter/.some/.map is not a function) AFTER the
+   ticker was set but BEFORE #app was filled — white page, only
+   the ticker showing (31 Dec night). In memory every collection
+   is ALWAYS an array; normalize at load and after every merge. */
+function collectionToArray(v){
+  if(Array.isArray(v)) return v.filter(Boolean);
+  if(v && typeof v==="object"){
+    var keys=Object.keys(v);
+    keys.sort(function(a,b){
+      var na=/^\d+$/.test(a), nb=/^\d+$/.test(b);
+      if(na&&nb) return Number(a)-Number(b);
+      if(na) return -1; if(nb) return 1;
+      return String(a).localeCompare(String(b));
+    });
+    return keys.map(function(k){ return v[k]; }).filter(Boolean);
+  }
+  return [];
+}
+function normalizeDatasetShapes(d){
+  if(!d || typeof d!=="object") return d;
+  ["students","teachers","notices","routines","homework","exams","opinions","lessons","meetings","quizzes",
+   "results","fees","teacherMessages","teacherLeaves","quizAttempts","admins","guardians","teacherAccounts"]
+   .forEach(function(c){ d[c]=collectionToArray(d[c]); });
+  d.complaints=complaintsToArray(d.complaints);
+  d.deletionRequests=complaintsToArray(d.deletionRequests);
+  if(!Array.isArray(d.classes) || !d.classes.length) d.classes=CLASSES_DEFAULT.slice();
+  ["attendance","attendanceBy","guardianMessages","calls","teacherAttendance","adminUids","classTeacherReset","teacherTombstones"]
+   .forEach(function(c){ if(!d[c] || typeof d[c]!=="object" || Array.isArray(d[c])) d[c]={}; });
+  if(!d.settings || typeof d.settings!=="object") d.settings=defaultData().settings;
+  return d;
+}
 function loadLocal(){
   try{
     var raw = localStorage.getItem(LS_KEY);
     if(raw){ var parsed = JSON.parse(raw); if(parsed && parsed.settings){ if(!String(parsed.settings.shareLink||"").trim()) parsed.settings.shareLink = DEFAULT_SHARE_LINK;
-      /* In memory D.complaints/D.deletionRequests are ALWAYS arrays;
-         the id-keyed object shape exists only in the server payload. */
-      parsed.complaints = complaintsToArray(parsed.complaints);
-      parsed.deletionRequests = complaintsToArray(parsed.deletionRequests);
-      return parsed; } }
+      return normalizeDatasetShapes(parsed); } }
   }catch(e){}
   return defaultData();
 }
@@ -1807,7 +1837,7 @@ function datedRecordsToArray(v){
 function mergePrivate(priv){
   privLoadFailed = false;
   if(!priv) { privLoaded = true; return; }
-  if(priv.admins) D.admins = priv.admins;
+  if(priv.admins) D.admins = collectionToArray(priv.admins);
   if(priv.adminUids!==undefined && priv.adminUids!==null) D.adminUids = priv.adminUids;
   if(priv.guardians!==undefined && priv.guardians!==null) D.guardians = guardiansToArray(priv.guardians);
   if(priv.complaints) D.complaints = complaintsToArray(priv.complaints);
@@ -2743,9 +2773,16 @@ function linkGuardianAuth(phone, pw, acc){
    posting an opinion writes just their own opinion child (the rules
    allow any signed-in user to create one). */
 function pushOpinionToPublic(op){
-  if(fbPub && !restMode){ try{ return confirmWrite(fbPub.child("opinions").child(op.id).set(op)); }catch(e){} }
-  if(restMode && fbDbUrl){ return confirmWrite(restPut("public/opinions/" + op.id, op)); }
-  return save();
+  /* Always the narrow single-child write (rules: signed-in user
+     creates public/opinions/<id>), with a fresh token first.
+     The old fallback save() is a LOCAL-ONLY no-op for non-admins
+     that still toasted success — the মতামত never left the phone
+     when fbAuthUser was momentarily null (31 Dec night). */
+  return new Promise(function(res){
+    refreshAuthTokenSoft(function(){
+      pushPublicChild("opinions/" + op.id, op).then(res, function(){ res(false); });
+    });
+  });
 }
 
 /* Narrow public-child writes for non-admin roles (rules v3):
@@ -4845,26 +4882,41 @@ function gmResolveIdentity(ph, msgs){
   ph = normPhone(ph||"");
   msgs = msgs || gmThreadMessages(ph);
   var name = "", className = "", student = null, i, m;
-  for(i=msgs.length-1;i>=0;i--){ m=msgs[i]; if(!name) name=gmRealName(m.studentName); if(!className) className=String(m.className||"").trim(); if(m.studentId){ student=findStudent(m.studentId)||student; } if(name&&className&&student) break; }
+  /* 1) Exact login-phone identity FIRST: guardian account profile
+     for THIS phone, then a student record linked to THIS phone.
+     A different person's name must never win (31 Dec night: Anas
+     account showed "তুষার" — an admin-message copy in his bucket
+     carried another student's name and the old scan took it). */
   var g = ph ? guardianByPhone(ph) : null;
-  if(!name && g) name = gmRealName(g.profileName);
-  if(!className && g) className = String(g.profileClass||"").trim();
-  if(!student && ph){
+  if(g){ name = gmRealName(g.profileName); className = String(g.profileClass||"").trim(); }
+  if(ph){
     var byPhone=(D.students||[]).filter(function(st){ return studentHasGuardianPhone(st, ph); });
     if(byPhone.length===1) student=byPhone[0];
-    else if(byPhone.length>1 && name){ student=byPhone.filter(function(st){ return normalizeStudentName(st.name)===normalizeStudentName(name); })[0]||byPhone[0]; }
-  }
-  if(!student && name){
-    var roll = g ? g.profileRoll : "";
-    if(!roll){ for(i=msgs.length-1;i>=0;i--){ if(msgs[i].roll){ roll=msgs[i].roll; break; } } }
-    var cand = className ? findStudentsByNameClassRoll(name, className, roll||"") : [];
-    if(cand.length===1) student=cand[0];
-    if(!student && className){
-      cand=(D.students||[]).filter(function(st){ return normalizeStudentName(st.name)===normalizeStudentName(name) && String(st.className||"").trim()===className; });
-      if(cand.length===1) student=cand[0];
+    else if(byPhone.length>1){
+      var named = name ? byPhone.filter(function(st){ return normalizeStudentName(st.name)===normalizeStudentName(name); }) : [];
+      student = named.length===1 ? named[0] : null; /* ambiguous: no guess */
     }
   }
   if(student){ if(!name) name=gmRealName(student.name); if(!className) className=String(student.className||"").trim(); }
+  /* 2) Stored sender name — ONLY from guardian-direction messages
+     in this thread (admin copies carry the admin's chosen student,
+     who may be someone else entirely). */
+  if(!name){
+    for(i=msgs.length-1;i>=0;i--){ m=msgs[i];
+      if(gmDirection(m)!=="guardian") continue;
+      name=gmRealName(m.studentName);
+      if(name){ if(!className) className=String(m.className||"").trim(); break; }
+    }
+  }
+  /* 3) Name/class match ONLY when no phone identity exists at all,
+     and only on a UNIQUE match — never rename a known person. */
+  if(!student && name && !g && !ph){
+    var cand = className ? (D.students||[]).filter(function(st){
+      return normalizeStudentName(st.name)===normalizeStudentName(name) && String(st.className||"").trim()===className;
+    }) : [];
+    if(cand.length===1) student=cand[0];
+  }
+  if(student && !className) className=String(student.className||"").trim();
   return { name:name||"নতুন শিক্ষার্থী", className:className, student:student };
 }
 /* Number chips on the per-guardian message form: shown only when the
@@ -7046,6 +7098,22 @@ function restoreFormValues(snap){
 }
 function render(){
   if(!D) return;
+  try{ normalizeDatasetShapes(D); }catch(e){}
+  try{ renderInner(); }
+  catch(e){
+    /* Page must NEVER blank: any render throw shows a recovery
+       card with a reload button instead of a white page. */
+    try{ console.error("render failed", e); }catch(_e){}
+    try{
+      appEl.innerHTML = '<main><div class="wrap"><section class="card" style="text-align:center;padding:32px 18px;margin-top:24px">'
+        + '<div style="font-size:40px;margin-bottom:8px">⚠️</div>'
+        + '<h2 class="sec-title" style="justify-content:center">পেজটা খুলতে সমস্যা হচ্ছে</h2>'
+        + '<p class="dim">নিচের বোতামে চাপ দিলে অ্যাপ আবার চালু হবে। তবু না হলে অ্যাপ বন্ধ করে আবার খুলুন।</p>'
+        + '<button type="button" class="btn gold" onclick="location.reload()">🔄 আবার চালু করুন</button></section></div></main>';
+    }catch(_e2){}
+  }
+}
+function renderInner(){
   var __formSnap=snapshotFormValues();
   restoreTeacherSession();
   if(ui.forceEntry || (!isGuardian() && !isAdmin() && !isTeacher())){
@@ -14196,12 +14264,20 @@ document.addEventListener("submit", function(e){
     var cph = normPhone(guardianPhone);
     if(!cph){ toast("শিক্ষার্থী হিসেবে লগইন করুন"); return; }
     var cst = null;
-    var cmy = myGuardianMessages();
-    if(cmy.length){
-      var lm0 = cmy[0];
-      cst = findStudent(lm0.studentId) || { id:lm0.studentId, name:lm0.studentName, className:lm0.className, roll:lm0.roll };
+    /* Own linked child FIRST. The latest message in the bucket may
+       be an admin copy about a DIFFERENT student (31 Dec night:
+       Anas sending showed "তুষার"); only reuse it when that
+       student is actually this account's own child. */
+    var ckids = myChildren();
+    if(ckids.length) cst = ckids[0];
+    if(!cst){
+      var cmy = myGuardianMessages();
+      if(cmy.length){
+        var lm0 = cmy[0];
+        if(gmDirection(lm0)==="guardian")
+          cst = { id:lm0.studentId||"", name:gmRealName(lm0.studentName), className:lm0.className||"", roll:lm0.roll||"" };
+      }
     }
-    if(!cst){ var ckids = myChildren(); if(ckids.length) cst = ckids[0]; }
     if(cst && !gmRealName(cst.name)) cst = null;
     if(!cst){
       /* New/pending account not linked to a student record yet:
@@ -14461,7 +14537,7 @@ document.addEventListener("submit", function(e){
     var op = { id:uid(), name:v("name"), className:v("className")||"", text:v("text"), createdAt:new Date().toISOString() };
     D.opinions.unshift(op);
     render();
-    toastAfter((!isAdmin() && fbAuthUser) ? pushOpinionToPublic(op) : save(),
+    toastAfter(isAdmin() ? save() : pushOpinionToPublic(op),
       "আপনার মতামত প্রকাশ হয়েছে — সবাই এখন দেখতে পাবেন");
   }
   else if(kind==="deletion-request"){
@@ -14914,6 +14990,22 @@ function qrToSvg(m, px){
 /* ================================================================
    BOOT
    ================================================================ */
+/* Last-resort guard: a boot/runtime error must never leave a
+   white page (31 Dec night: only the ticker rendered). */
+try{
+  window.addEventListener("error", function(){
+    try{
+      var app=document.getElementById("app");
+      if(app && !app.innerHTML.trim()){
+        app.innerHTML = '<main><div class="wrap"><section class="card" style="text-align:center;padding:32px 18px;margin-top:24px">'
+          + '<div style="font-size:40px;margin-bottom:8px">⚠️</div>'
+          + '<h2 class="sec-title" style="justify-content:center">পেজটা খুলতে সমস্যা হচ্ছে</h2>'
+          + '<p class="dim">নিচের বোতামে চাপ দিলে অ্যাপ আবার চালু হবে।</p>'
+          + '<button type="button" class="btn gold" onclick="location.reload()">🔄 আবার চালু করুন</button></section></div></main>';
+      }
+    }catch(e){}
+  });
+}catch(e){}
 D = loadLocal();
 /* Older builds stored the whole dataset even logged out. If nobody is
    logged in on this phone, wipe that stored copy now (the entry
