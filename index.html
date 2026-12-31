@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2130-complaintkey" />
+<meta name="app-version" content="20261231-2145-complaintlookup" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1282,7 +1282,12 @@ var adminUidPromoteDone = false;
 function loadLocal(){
   try{
     var raw = localStorage.getItem(LS_KEY);
-    if(raw){ var parsed = JSON.parse(raw); if(parsed && parsed.settings){ if(!String(parsed.settings.shareLink||"").trim()) parsed.settings.shareLink = DEFAULT_SHARE_LINK; return parsed; } }
+    if(raw){ var parsed = JSON.parse(raw); if(parsed && parsed.settings){ if(!String(parsed.settings.shareLink||"").trim()) parsed.settings.shareLink = DEFAULT_SHARE_LINK;
+      /* In memory D.complaints/D.deletionRequests are ALWAYS arrays;
+         the id-keyed object shape exists only in the server payload. */
+      parsed.complaints = complaintsToArray(parsed.complaints);
+      parsed.deletionRequests = complaintsToArray(parsed.deletionRequests);
+      return parsed; } }
   }catch(e){}
   return defaultData();
 }
@@ -1590,8 +1595,8 @@ function privateData(src){
      save() — the student read then hit rules-denied forever and the
      reply stayed "অপেক্ষমাণ" (31 Dec, root cause). */
   var complaintsObj = {}, deletionObj = {};
-  (src.complaints||[]).forEach(function(c){ if(c && c.id) complaintsObj[c.id] = c; });
-  (src.deletionRequests||[]).forEach(function(r){ if(r && r.id) deletionObj[r.id] = r; });
+  complaintsToArray(src.complaints).forEach(function(c){ if(c && c.id) complaintsObj[c.id] = c; });
+  complaintsToArray(src.deletionRequests).forEach(function(r){ if(r && r.id) deletionObj[r.id] = r; });
   return { admins: src.admins, guardians: src.guardians || [], adminUids: src.adminUids || {}, phones: phones, complaints: complaintsObj, deletionRequests: deletionObj, results: src.results || [], fees: src.fees || [], teacherMessages: src.teacherMessages || [], guardianMessages: src.guardianMessages || {}, calls: src.calls || {}, teacherAttendance: src.teacherAttendance || {}, teacherLeaves: src.teacherLeaves || [], cctvLink: src.cctvLink || "", quizAttempts: src.quizAttempts || [], studentPrivate: studentPrivate };
 }
 /* Complaints come back from Firebase either as an array or as an
@@ -1606,7 +1611,17 @@ function quizAttemptsToArray(v){
 function complaintsToArray(c){
   var arr = [];
   if(Array.isArray(c)) arr = c.filter(Boolean);
-  else if(c && typeof c === "object") Object.keys(c).forEach(function(k){ if(c[k]) arr.push(c[k]); });
+  else if(c && typeof c === "object") Object.keys(c).forEach(function(k){
+    if(!c[k]) return;
+    /* The server key IS the complaint id (students read
+       private/complaints/<id>). If the stored record lost its inner
+       id field, recover it from the key — otherwise the admin card
+       renders with an empty hidden id and উত্তর পাঠান fails with
+       "অভিযোগ পাওয়া যায়নি" (31 Dec screenshot). Numeric keys are
+       leftovers of the old array save; only trust non-numeric keys. */
+    if(!c[k].id && !/^\d+$/.test(k)) c[k].id = k;
+    arr.push(c[k]);
+  });
   arr.sort(function(a, b){ return String(b.createdAt || "").localeCompare(String(a.createdAt || "")); });
   return arr;
 }
@@ -7686,6 +7701,7 @@ function pushDeletionToPrivate(r){
 }
 var ownComplaintsChecked = 0; var complaintPollTimer = null;
 function fetchOwnComplaintReplies(force){
+  D.complaints = complaintsToArray(D.complaints);
   if(isAdmin() || !D.complaints.length) return;
   if(!force && Date.now() - ownComplaintsChecked < 8000) return;
   var base = fcmDbBase();
@@ -7711,7 +7727,7 @@ function fetchOwnComplaintReplies(force){
         .then(function(srv){
           if(srv === null){
             // Deleted by the admin — drop it from this phone's list too.
-            D.complaints = D.complaints.filter(function(x){ return x.id !== c.id; });
+            D.complaints = complaintsToArray(D.complaints).filter(function(x){ return x.id !== c.id; });
             changed = true;
           } else if(srv && ((srv.reply || "") !== (c.reply || "") || (srv.phone || "") !== (c.phone || ""))){
             c.reply = srv.reply || ""; c.repliedAt = srv.repliedAt || "";
@@ -7737,6 +7753,7 @@ function complaintCardHtml(c, adminView){
   }
   if(adminView){
     html += '<form data-form="complaint-reply" style="margin-top:10px"><input type="hidden" name="id" value="'+esc(c.id)+'" />'
+      + '<input type="hidden" name="cphone" value="'+esc(c.phone||"")+'" /><input type="hidden" name="ctext" value="'+esc(c.text||"")+'" /><input type="hidden" name="ccreated" value="'+esc(c.createdAt||"")+'" />'
       + '<label class="f"><span>উত্তর লিখুন</span><textarea name="reply" placeholder="শিক্ষার্থীকে উত্তর লিখুন…" aria-label="উত্তর লিখুন">'+esc(c.reply || "")+"</textarea></label>"
       + '<div class="row-btns"><button type="submit" class="btn small">উত্তর পাঠান</button>'
       + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="complaint" data-id="'+esc(c.id)+'\" data-label="এই অভিযোগটি মুছে ফেলবেন?">মুছুন</button></div></form>';
@@ -8255,10 +8272,11 @@ function complaintsHtml(){
   var html = '<h2 class="sec-title">'+icon("inbox")+' অভিযোগ বাক্স</h2>';
   if(adminView){
     html += '<p class="dim small" style="margin-top:0">শিক্ষার্থীদের পাঠানো সব অভিযোগ এখানে শুধু আপনিই (অ্যাডমিন) দেখছেন — অন্য কোনো শিক্ষার্থী এগুলো দেখতে পায় না। প্রতিটির উত্তর দিতে বা মুছতে পারবেন।</p>';
-    if(!D.complaints.length){
+    var adminComplaints = complaintsToArray(D.complaints);
+    if(!adminComplaints.length){
       html += '<div class="card empty">এখনো কোনো অভিযোগ আসেনি।</div>';
     } else {
-      html += complaintsToArray(D.complaints).map(function(c){ return complaintCardHtml(c, true); }).join("");
+      html += adminComplaints.map(function(c){ return complaintCardHtml(c, true); }).join("");
     }
     return html;
   }
@@ -12032,14 +12050,14 @@ document.addEventListener("click", function(e){
     else if(cd.kind==="exam") D.exams=(D.exams||[]).filter(function(x){ return x.id!==cd.id; });
     else if(cd.kind==="teacherleave") D.teacherLeaves=(D.teacherLeaves||[]).filter(function(x){ return x.id!==cd.id; });
     else if(cd.kind==="opinion") D.opinions=D.opinions.filter(function(o){ return o.id!==cd.id; });
-    else if(cd.kind==="complaint") D.complaints=D.complaints.filter(function(c){ return c.id!==cd.id; });
+    else if(cd.kind==="complaint") D.complaints=complaintsToArray(D.complaints).filter(function(c){ return c.id!==cd.id; });
     else if(cd.kind==="owncomplaint"){
       /* Student deleting their OWN complaint. Rules v3 only let an
          admin delete private/complaints/<id> (student write = create
          only), so the server copy stays for the admin; we remove it
          from this phone, remember the id so it never reappears here,
          and still attempt the server delete in case rules change. */
-      D.complaints=D.complaints.filter(function(c){ return c.id!==cd.id; });
+      D.complaints=complaintsToArray(D.complaints).filter(function(c){ return c.id!==cd.id; });
       try{
         var delIds=[]; try{ delIds=JSON.parse(localStorage.getItem("school-my-complaints-deleted")||"[]"); }catch(e2){}
         if(!Array.isArray(delIds)) delIds=[];
@@ -13511,7 +13529,7 @@ document.addEventListener("submit", function(e){
   else if(kind==="deletion-request"){
     var dr = { id:uid(), name:v("name"), phone:(isGuardian() && guardianPhone) ? normPhone(guardianPhone) : normPhone(v("phone")||""), childName:v("childName"), className:v("className")||"", reason:v("reason"), createdAt:new Date().toISOString() };
     if(!Array.isArray(D.deletionRequests)) D.deletionRequests = [];
-    D.deletionRequests.unshift(dr);
+    D.deletionRequests = complaintsToArray(D.deletionRequests); D.deletionRequests.unshift(dr);
     persistLocal(); render();
     toastAfter(pushDeletionToPrivate(dr), "আপনার অনুরোধ পাঠানো হয়েছে — শুধু অ্যাডমিন দেখতে পাবেন");
   }
@@ -13524,7 +13542,7 @@ document.addEventListener("submit", function(e){
        logged-in student's login number always wins here. */
     var compPhone = (isGuardian() && guardianPhone) ? normPhone(guardianPhone) : normPhone(v("phone")||"");
     var comp = { id:uid(), name:v("name"), phone:compPhone, className:v("className")||"", text:v("text"), createdAt:new Date().toISOString(), reply:"", repliedAt:"" };
-    D.complaints.unshift(comp);
+    D.complaints = complaintsToArray(D.complaints); D.complaints.unshift(comp);
     // Saved locally on this phone AND written straight to the private
     // node — never through save(), whose public payload must stay
     // complaint-free. Only the admin ever reads that node.
@@ -13534,9 +13552,22 @@ document.addEventListener("submit", function(e){
   }
   else if(kind==="complaint-reply"){
     var cid = v("id"), creply = v("reply");
+    /* D.complaints may be an id-keyed object (private-node shape) or
+       hold records whose inner id was lost — normalize first, compare
+       as strings, and fall back to phone+text+createdAt from the card
+       so a visible complaint can always be answered. */
+    D.complaints = complaintsToArray(D.complaints);
     var compFound = null;
-    D.complaints.forEach(function(c){ if(c.id===cid){ c.reply = creply; c.repliedAt = creply ? new Date().toISOString() : ""; compFound = c; } });
-    if(!compFound){ toast("অভিযোগ পাওয়া যায়নি"); return; }
+    D.complaints.forEach(function(c){ if(cid && String(c.id||"")===String(cid)) compFound = c; });
+    if(!compFound){
+      var cphone = v("cphone"), ctext = v("ctext"), ccreated = v("ccreated");
+      D.complaints.forEach(function(c){
+        if(!compFound && String(c.phone||"")===cphone && String(c.text||"")===ctext && String(c.createdAt||"")===ccreated) compFound = c;
+      });
+    }
+    if(!compFound){ toast("অভিযোগ পাওয়া যায়নি — অ্যাপটা বন্ধ করে আবার খুলুন"); return; }
+    if(!compFound.id) compFound.id = cid || uid();
+    compFound.reply = creply; compFound.repliedAt = creply ? new Date().toISOString() : "";
     if(creply && compFound.phone) notifyStudentPush(compFound.phone, "📩 অভিযোগের উত্তর", "অ্যাডমিন আপনার অভিযোগের উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
     persistLocal(); render(); toastAfter(pushComplaintToPrivate(compFound), "উত্তর পাঠানো হয়েছে — শিক্ষার্থী নিজের অভিযোগে উত্তরটা দেখতে পাবেন");
   }
