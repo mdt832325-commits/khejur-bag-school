@@ -7,8 +7,8 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/khejur-bag-school/icon-192.png" />
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
-<meta name="theme-color" content="#0a3d2b" />
-<meta name="app-version" content="20261231-2530-redesign" />
+<meta name="theme-color" content="#0b6e5d" />
+<meta name="app-version" content="20261231-2545-redesignv2" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -695,6 +695,253 @@ html.dark #ad-fixed-banner{background:rgba(16,23,19,.97)}
 footer.login-entry{border-top:1px solid var(--border)}
 
 @media (prefers-reduced-motion: reduce){.dq-wheel,.call-ring{animation:none}}
+
+
+/* ================================================================
+   v4 REDESIGN (31 Dec 2026 night) — user asked: floating, lively,
+   eye-catching like a polished live website. Rich teal/emerald +
+   vivid amber/coral on a clean light backdrop, layered floating
+   cards with soft depth, gradient header, 20-24px radius,
+   colourful feature tiles, gentle micro-transitions.
+   LOOK ONLY: overrides v3 block above; no id, class, handler,
+   text or data path is touched. (Stats section chips are the
+   only markup addition, in adminStatsHtml.)
+   ================================================================ */
+:root{
+  --bg:#eef7f3; --surface:#ffffff; --surface-alt:#e6f4ee; --text:#10231e; --dim:#57706a;
+  --border:#d3e7de; --accent:#0b8a6d; --accent-strong:#075e4a; --sky:#12b5a5; --on-accent:#ffffff;
+  --gold:#f59e0b; --gold-strong:#d97706; --urgent:#e11d48; --urgent-bg:#fff1f2;
+  --danger:#e11d48; --ok:#0b8a6d; --radius:22px;
+  --shadow:0 2px 6px rgba(7,94,74,.06),0 14px 34px rgba(7,94,74,.13);
+  --shadow-lg:0 4px 10px rgba(7,94,74,.08),0 22px 48px rgba(7,94,74,.18);
+  --serif:"Noto Sans Bengali",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+}
+html.dark{
+  --bg:#0a1714; --surface:#12241f; --surface-alt:#1a332b; --text:#e8f5ef; --dim:#9dbcb2;
+  --border:#23473c; --accent:#2dd4bf; --accent-strong:#5eead4; --sky:#2dd4bf; --on-accent:#04231c;
+  --gold:#fbbf24; --gold-strong:#fcd34d; --urgent:#fb7185; --urgent-bg:#2b1219;
+  --danger:#fb7185; --ok:#2dd4bf;
+  --shadow:0 10px 30px rgba(0,0,0,.5); --shadow-lg:0 18px 44px rgba(0,0,0,.6);
+}
+html.dark .pill.gold{background:#3a2a08;color:#fcd34d;border-color:#92600a}
+html.dark .role-admin{background:#1a332b!important;border-color:#23473c!important}
+::selection{background:#0b8a6d;color:#fff}
+body{background:linear-gradient(180deg,#e3f4ec 0%,#eef7f3 340px,#f4faf7 100%);letter-spacing:0}
+html.dark body{background:linear-gradient(180deg,#0d201b 0%,#0a1714 340px)}
+h2.sec-title,.mast-name,.entry-hero-name,.role-tile b,.dq-hero h2,.sheet h2,.notify-card h2,.profile-idcard h3,.founder-card h3{font-family:var(--serif);font-weight:800}
+:focus-visible{outline:3px solid rgba(245,158,11,.65);outline-offset:2px}
+button,.tab-btn,.admin-subnav button,.mini-btn,.person,.list-row,.role-tile{transition:transform .16s ease,box-shadow .16s ease,background-color .16s ease,color .16s ease}
+button:active{transform:scale(.975)}
+
+/* ---- masthead: rich teal gradient, floating depth, amber glow ---- */
+header.mast{position:relative;background:linear-gradient(135deg,#064e3b 0%,#0b8a6d 52%,#12b5a5 100%);border-bottom:0;border-radius:0 0 30px 30px;box-shadow:0 18px 42px rgba(6,78,59,.38);padding-bottom:10px;overflow:hidden}
+header.mast::before{content:"";position:absolute;width:260px;height:260px;border-radius:50%;background:radial-gradient(circle,rgba(245,158,11,.38),transparent 68%);top:-130px;right:-60px;pointer-events:none}
+header.mast::after{content:"";position:absolute;width:190px;height:190px;border-radius:50%;border:26px solid rgba(255,255,255,.08);bottom:-110px;left:-50px;pointer-events:none}
+.mast-in{position:relative;z-index:1;padding:22px 18px 16px}
+.logo-btn img{width:70px;height:70px;border-radius:22px;padding:3px;background:#fff;box-shadow:0 0 0 3px rgba(245,158,11,.9),0 12px 26px rgba(0,0,0,.32)}
+.mast-name{font-size:21.5px}
+.mast-en{color:#fde68a;letter-spacing:.14em}
+.school-badge{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.45);color:#fff;border-radius:999px;padding:3px 12px;font-size:12px;backdrop-filter:blur(4px)}
+.mast-sub{color:rgba(255,255,255,.92)}
+.mast-addr{color:rgba(255,255,255,.72)}
+.my-avatar-btn{border:2.5px solid #fbbf24;background:linear-gradient(135deg,#0b8a6d,#12b5a5);box-shadow:0 8px 20px rgba(0,0,0,.32)}
+.icon-btn{background:rgba(255,255,255,.18);border-radius:14px;backdrop-filter:blur(4px)}
+.icon-btn:active{background:rgba(255,255,255,.32)}
+.icon-btn.gold{background:linear-gradient(135deg,#f59e0b,#f97316);box-shadow:0 8px 20px rgba(249,115,22,.5)}
+
+/* ---- entry hero (login / role choice): vibrant gradient banner ---- */
+.entry-hero{background:linear-gradient(150deg,#064e3b 0%,#0b8a6d 55%,#14b8a6 100%);border-bottom:0;border-radius:0 0 36px 36px;box-shadow:0 22px 48px rgba(6,78,59,.4);padding:34px 20px 28px}
+.entry-hero::before{display:block;background:radial-gradient(circle,rgba(245,158,11,.45),transparent 68%);width:250px;height:250px;top:-110px;right:-60px}
+.entry-hero::after{display:block;border-color:rgba(255,255,255,.1)}
+.entry-hero-logo{width:96px;height:96px;border-radius:28px;padding:4px;box-shadow:0 0 0 4px rgba(245,158,11,.85),0 16px 34px rgba(0,0,0,.35)}
+.entry-hero-name{font-size:29px}
+.entry-hero-en{color:#fde68a}
+.entry-hero-chip{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.45);color:#fff;border-radius:999px;padding:5px 14px}
+.entry-hero .theme-btn{border-radius:50%;border-color:rgba(255,255,255,.4);background:rgba(255,255,255,.16)}
+.role-card{border-top:0;margin-top:-14px;position:relative;z-index:2}
+.role-tile{border-radius:22px;box-shadow:var(--shadow);border:1px solid var(--border);border-top:6px solid #0b8a6d;padding:20px 4px 16px;background:linear-gradient(180deg,#ecfdf5,var(--surface) 62%)}
+.role-tile:nth-child(2){border-top-color:#f59e0b;background:linear-gradient(180deg,#fffbeb,var(--surface) 62%)}
+.role-tile:nth-child(3){border-top-color:#fb7185;background:linear-gradient(180deg,#fff1f2,var(--surface) 62%)}
+html.dark .role-tile{background:var(--surface)}
+.role-tile b{font-size:19px}
+.role-admin{background:#fffbeb;border-color:#fde68a}
+.about-stat{border-radius:18px;background:linear-gradient(160deg,var(--surface-alt),var(--surface));border:1px solid var(--border);box-shadow:0 6px 16px rgba(7,94,74,.08)}
+.about-stat b{color:var(--accent-strong)}
+
+/* ---- tab bar: floating pill bar ---- */
+nav.tabs{background:transparent;border-bottom:0;padding:10px 10px 4px}
+.tabs-in{background:rgba(255,255,255,.88);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--border);border-radius:999px;box-shadow:var(--shadow);padding:5px}
+html.dark .tabs-in{background:rgba(18,36,31,.9)}
+.tab-btn{border-radius:999px;min-width:64px;font-size:12px;color:var(--dim);border:0;background:transparent;box-shadow:none;padding:9px 14px}
+.tab-btn.active{background:linear-gradient(135deg,#0b8a6d,#12b5a5);color:#fff;box-shadow:0 8px 20px rgba(11,138,109,.45)}
+html.dark .tab-btn.active{background:linear-gradient(135deg,#0b8a6d,#14b8a6);color:#fff}
+.unread-pill{background:#e11d48;box-shadow:0 4px 10px rgba(225,29,72,.45)}
+
+/* ---- floating cards & section titles ---- */
+main{padding:16px 14px 30px}
+section.card{border-radius:var(--radius);border:1px solid rgba(211,231,222,.8);box-shadow:var(--shadow);padding:19px 17px;margin-bottom:16px}
+section.card:hover{box-shadow:var(--shadow-lg)}
+h2.sec-title{font-size:18px;color:var(--accent-strong)}
+h2.sec-title::before{width:7px;height:24px;border-radius:99px;background:linear-gradient(180deg,#f59e0b,#fb7185)}
+h2.sec-title .ic{color:var(--accent)}
+.empty{border:1.5px dashed var(--border);border-radius:18px;background:var(--surface-alt);padding:24px 12px}
+.founder-card{border-top:0;border-radius:var(--radius);box-shadow:var(--shadow);background:linear-gradient(150deg,#ecfdf5,var(--surface) 55%)}
+html.dark .founder-card{background:var(--surface)}
+.founder-card img,.avatar-fallback{border-radius:20px;box-shadow:0 0 0 3px rgba(245,158,11,.75),0 10px 22px rgba(7,94,74,.2)}
+.chip{background:var(--surface-alt);border-color:var(--border);color:var(--accent-strong);border-radius:999px;font-weight:600}
+.strip-outer{border-radius:var(--radius);box-shadow:var(--shadow)}
+.strip-item img{box-shadow:0 0 0 2.5px #f59e0b,0 6px 14px rgba(7,94,74,.2)}
+
+/* ---- notice board: striking amber-coral spine on warm cream ---- */
+.notice{border:1px solid #fde68a;border-left:7px solid #f59e0b;border-radius:20px;background:linear-gradient(150deg,#fffbeb,#ffffff 70%);box-shadow:var(--shadow);padding:16px 17px}
+html.dark .notice{background:linear-gradient(150deg,#2a2110,var(--surface) 72%);border-color:#92600a}
+.notice h3{font-size:17px;color:var(--accent-strong);font-weight:800}
+.pill{border-radius:999px;background:var(--surface-alt);color:var(--accent-strong);border:1px solid var(--border);font-weight:700}
+.pill.gold{background:linear-gradient(135deg,#fef3c7,#fde68a);color:#92400e;border-color:#f59e0b}
+.pill.urgent{background:var(--urgent-bg);color:var(--urgent);border-color:var(--urgent)}
+
+/* ---- people / list rows: floating tiles ---- */
+.person,.list-row{border-radius:20px;box-shadow:var(--shadow);border:1px solid rgba(211,231,222,.85)}
+.person:active,.list-row:active{background:var(--surface-alt);transform:scale(.99)}
+.person img,.person .avatar-fallback,.list-row img{border-radius:16px;box-shadow:0 6px 14px rgba(7,94,74,.18)}
+.detail-box{background:linear-gradient(160deg,var(--surface-alt),var(--surface));border:1px solid var(--border);border-radius:18px}
+.detail-box h4 .ic{color:var(--accent)}
+.mini-btn{border-radius:999px;background:var(--surface-alt);border:1px solid var(--border);color:var(--accent-strong);padding:7px 14px;font-weight:700}
+.mini-btn.danger{color:var(--danger);background:var(--urgent-bg)}
+.admin-subnav{gap:8px}
+.admin-subnav button{border-radius:999px;background:var(--surface);border:1px solid var(--border);box-shadow:0 4px 12px rgba(7,94,74,.08);padding:9px 15px}
+.admin-subnav button.active{background:linear-gradient(135deg,#0b8a6d,#12b5a5);color:#fff;border-color:transparent;box-shadow:0 8px 20px rgba(11,138,109,.42)}
+html.dark .admin-subnav button.active{background:linear-gradient(135deg,#0b8a6d,#14b8a6);color:#fff}
+.att-total{border-left:6px solid #f59e0b;border-radius:18px;background:linear-gradient(150deg,#fffbeb,var(--surface) 70%)}
+html.dark .att-total{background:var(--surface-alt)}
+.att-total .big{color:var(--accent-strong)}
+.seg{border-radius:999px}
+.seg button.on-present{background:#0b8a6d}
+.seg button.on-late{background:#f59e0b}
+.photo-pick img{border-radius:18px;box-shadow:var(--shadow)}
+
+/* ---- stats: colourful boxes + section chips ---- */
+.stat-box{border-radius:20px!important;box-shadow:var(--shadow);background:linear-gradient(165deg,var(--surface-alt),var(--surface) 72%)!important}
+.stat-sec-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+.stat-sec-chip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:3px 11px;font-size:12px;font-weight:700;border:1px solid}
+.stat-sec-chip.ka{background:#ecfdf5;color:#065f46;border-color:#6ee7b7}
+.stat-sec-chip.kha{background:#fffbeb;color:#92400e;border-color:#fcd34d}
+.stat-sec-chip.none{background:var(--surface-alt);color:var(--dim);border-color:var(--border)}
+.stat-sec-chip.other{background:#fff1f2;color:#9f1239;border-color:#fda4af}
+html.dark .stat-sec-chip.ka{background:#0c2b21;color:#6ee7b7;border-color:#065f46}
+html.dark .stat-sec-chip.kha{background:#2a2110;color:#fcd34d;border-color:#92600a}
+html.dark .stat-sec-chip.other{background:#2b1219;color:#fda4af;border-color:#881337}
+
+/* ---- forms & buttons: vivid gradients, soft depth ---- */
+label.f{font-weight:700;color:var(--text)}
+input[type=text],input[type=tel],input[type=password],input[type=date],input[type=number],input[type=search],select,textarea{border:1.5px solid var(--border);border-radius:16px;background:var(--surface);padding:12px 14px;box-shadow:inset 0 2px 6px rgba(7,94,74,.05)}
+html.dark input[type=text],html.dark input[type=tel],html.dark input[type=password],html.dark input[type=date],html.dark input[type=number],html.dark input[type=search],html.dark select,html.dark textarea{background:var(--surface-alt)}
+input:focus,select:focus,textarea:focus{outline:3px solid rgba(18,181,165,.35);outline-offset:0;border-color:var(--accent)}
+.btn{border-radius:999px;background:linear-gradient(135deg,#0b8a6d,#12b5a5);color:#fff;box-shadow:0 10px 24px rgba(11,138,109,.4);padding:13px 22px;font-weight:800}
+.btn:active{filter:brightness(1.1)}
+.btn.gold{background:linear-gradient(135deg,#f59e0b,#f97316);color:#fff;box-shadow:0 10px 24px rgba(249,115,22,.42)}
+.btn.white{background:#fff;color:#075e4a}
+.btn.ghost{background:var(--surface);border:1.5px solid var(--accent);color:var(--accent-strong);box-shadow:0 4px 12px rgba(7,94,74,.08)}
+.btn.danger{background:linear-gradient(135deg,#fb7185,#e11d48);color:#fff;box-shadow:0 10px 24px rgba(225,29,72,.38)}
+.btn.small{border-radius:999px}
+.msg{border-radius:16px;border:1px solid var(--urgent)}
+.msg.ok{background:#ecfdf5;color:#065f46;border-color:#6ee7b7}
+html.dark .msg.ok{background:#0c2b21;color:#6ee7b7;border-color:#065f46}
+.check input{accent-color:#0b8a6d}
+
+/* ---- profile ID card: teal gradient + amber ring ---- */
+.profile-idcard{background:linear-gradient(150deg,#064e3b,#0b8a6d 58%,#14b8a6);border:0;border-radius:24px;box-shadow:0 20px 44px rgba(6,78,59,.42)}
+.profile-idcard .pid-photo,.profile-idcard .pid-photo-fallback{border:3px solid #fbbf24}
+.profile-idcard .pid-id{background:linear-gradient(135deg,#fbbf24,#f59e0b);color:#451a03;border-radius:999px}
+.profile-rows{border-radius:18px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3)}
+.profile-row{border-bottom:1px dashed rgba(255,255,255,.32)}
+.profile-row .pr-k{color:#fde68a}
+.profile-row .subj-chip{border-radius:999px;border-color:rgba(255,255,255,.45);background:rgba(255,255,255,.16)}
+
+/* ---- menu, sheets, dialogs, toast ---- */
+.menu-panel{border-radius:24px;box-shadow:var(--shadow-lg)}
+.menu-panel .menu-head{background:linear-gradient(135deg,#ecfdf5,#fffbeb);color:var(--accent-strong)}
+html.dark .menu-panel .menu-head{background:var(--surface-alt)}
+.menu-grid button,.menu-row{border-radius:16px}
+.menu-grid button:nth-child(4n+1) .ic{color:#0b8a6d}
+.menu-grid button:nth-child(4n+2) .ic{color:#f59e0b}
+.menu-grid button:nth-child(4n+3) .ic{color:#fb7185}
+.menu-grid button:nth-child(4n+4) .ic{color:#12b5a5}
+.menu-row .ic{color:var(--gold-strong)}
+.confirm-scrim,.sheet-scrim,.notify-scrim,.dq-popup-scrim{background:rgba(4,47,40,.55)}
+.confirm-box{border-radius:24px;border-top:6px solid var(--danger);box-shadow:var(--shadow-lg)}
+.sheet{border-radius:28px 28px 0 0;box-shadow:var(--shadow-lg)}
+@media (min-width:640px){.sheet{border-radius:24px}}
+.sheet h2{color:var(--accent-strong)}
+.sheet h2 .ic{color:var(--accent)}
+.sheet .close-x{border-radius:50%}
+.qr-box{border-radius:20px}
+.notify-card{border-radius:24px;border-top:6px solid #f59e0b;box-shadow:var(--shadow-lg)}
+.notify-badge{background:linear-gradient(135deg,#fef3c7,#fde68a);color:#92400e;border-radius:18px}
+html.dark .notify-badge{background:#3a2a08;color:#fcd34d}
+.toast{background:linear-gradient(135deg,#064e3b,#0b8a6d);border:1px solid rgba(245,158,11,.7);border-radius:16px;box-shadow:0 14px 34px rgba(0,0,0,.35)}
+
+/* ---- share / install card ---- */
+.share-card{background:linear-gradient(140deg,#064e3b,#0b8a6d 60%,#f59e0b 145%);border:0;border-radius:var(--radius);box-shadow:0 18px 42px rgba(6,78,59,.4)}
+.share-card h2 .ic{color:#fde68a}
+.share-card .btn.ghost{border:1px solid rgba(255,255,255,.55);color:#fff;background:rgba(255,255,255,.14)}
+
+/* ---- ticker: coral-amber band ---- */
+.ticker{background:linear-gradient(90deg,#e11d48,#f97316,#f59e0b);color:#fff;border-top:0;font-weight:700;box-shadow:0 -8px 24px rgba(225,29,72,.3)}
+.dot{background:#f59e0b}
+.dot.on{background:#10b981}
+
+/* ---- messages (WhatsApp-style kept, tuned to identity) ---- */
+.wa-thread{background:#e7f2ec;border:1px solid var(--border);border-radius:20px}
+html.dark .wa-thread{background:#0d1d18}
+.wa-bubble{border-radius:16px;border-top-left-radius:4px;box-shadow:0 2px 6px rgba(7,94,74,.12)}
+.wa-row.own .wa-bubble{background:#c9f2dd;border-radius:16px;border-top-right-radius:4px}
+html.dark .wa-row.own .wa-bubble{background:#134e3a}
+.wa-day{border-radius:999px;color:#57706a}
+.wa-inputbar textarea{border-radius:22px;border:1.5px solid var(--border);box-shadow:var(--shadow)}
+.wa-send{background:linear-gradient(135deg,#0b8a6d,#12b5a5);border-radius:50%;box-shadow:0 8px 20px rgba(11,138,109,.45)}
+.wa-avatar{background:linear-gradient(135deg,#0b8a6d,#f59e0b)}
+.wa-conv-time.unread{color:#0b8a6d}
+.wa-badge{background:#e11d48}
+.wa-meta .wa-seen{color:#12b5a5}
+
+/* ---- quiz / wheel: same identity, still playful ---- */
+.dq-hero{background:linear-gradient(140deg,#064e3b,#0b8a6d 60%,#14b8a6);border:0;border-radius:24px;box-shadow:0 18px 42px rgba(6,78,59,.4)}
+.dq-hero::before{background:radial-gradient(circle at 18% 0%,rgba(245,158,11,.4),transparent 44%),radial-gradient(circle at 88% 110%,rgba(251,113,133,.32),transparent 46%)}
+.dq-hero .dq-points{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.45);color:#fff;border-radius:999px}
+.dq-card{border-radius:20px;border:1px solid var(--border);border-top:6px solid #0b8a6d;box-shadow:var(--shadow)}
+.dq-card.pink{border-top-color:#fb7185}.dq-card.amber{border-top-color:#f59e0b}.dq-card.teal{border-top-color:#12b5a5}.dq-card.green{border-top-color:#10b981}.dq-card.gold{border-top-color:#f59e0b;background:linear-gradient(180deg,#fffbeb 0%,var(--surface) 58%)}
+html.dark .dq-card.gold{background:linear-gradient(180deg,#2a2110 0%,var(--surface) 58%)}
+.dq-opt{border:1.5px solid var(--border);border-radius:18px;background:var(--surface)}
+.dq-opt-letter{background:linear-gradient(135deg,#0b8a6d,#12b5a5);border-radius:12px}
+.dq-opt.right,.dq-opt.dq-correct{border-color:#10b981;background:#ecfdf5}
+.dq-opt.wrong,.dq-opt.dq-wrong{border-color:#e11d48;background:#fff1f2}
+.dq-opt.dq-correct .dq-opt-letter{background:#10b981}
+.dq-opt.dq-wrong .dq-opt-letter{background:#e11d48}
+.dq-wheel{box-shadow:0 14px 34px rgba(6,78,59,.4),inset 0 0 0 3px rgba(255,255,255,.55)}
+.dq-hub{background:radial-gradient(circle at 35% 30%,#fde68a,#f59e0b 72%)}
+.dq-rank .pts{color:var(--accent-strong)}
+.dq-prize .pz{border-radius:16px}
+.dq-prize .pz.gold{background:linear-gradient(135deg,#fbbf24,#f59e0b)}
+.dq-prize .pz.silver{background:linear-gradient(135deg,#cbd5e1,#94a3b8)}
+.dq-prize .pz.bronze{background:linear-gradient(135deg,#f59e0b,#b45309)}
+.dq-cta{background:linear-gradient(135deg,#f59e0b,#f97316);border-radius:999px;box-shadow:0 12px 28px rgba(249,115,22,.45)}
+.dq-popup-card{border-radius:24px}
+.dq-popup-head{background:linear-gradient(135deg,#064e3b,#0b8a6d)}
+.dq-popup-head.try{background:#57706a}
+.dq-popup-head.quiz{background:linear-gradient(135deg,#0b8a6d,#12b5a5)}
+.dq-popup-points{color:#d97706}
+html.dark .dq-popup-points{color:#fcd34d}
+.dq-popup-ad{border-color:var(--border);background:var(--surface-alt);border-radius:18px}
+
+/* ---- ads placeholder + fixed banner ---- */
+.ad-slot-banner{border-color:#b7d8cb;background:#f2faf6;color:#57706a;border-radius:18px}
+html.dark .ad-slot-banner{background:var(--surface-alt);color:var(--dim);border-color:var(--border)}
+#ad-fixed-banner{background:rgba(244,250,247,.97);box-shadow:0 -6px 20px rgba(7,94,74,.14)}
+html.dark #ad-fixed-banner{background:rgba(10,23,20,.97)}
+footer.login-entry{border-top:1px solid var(--border)}
+
+@media (prefers-reduced-motion: reduce){button,.tab-btn,.admin-subnav button,.mini-btn,.person,.list-row,.role-tile{transition:none}button:active{transform:none}}
 
 </style>
 </head>
@@ -11543,12 +11790,17 @@ function dailyQuizHtml(){
    attendance = present+late across every class key "class|today". */
 function adminStatsData(){
   var today = todayStr();
-  var byClass = {}, attByClass = {};
-  (D.classes||[]).forEach(function(c){ byClass[c]=0; attByClass[c]={present:0,absent:0,taken:false}; });
+  var byClass = {}, attByClass = {}, byClassSec = {}, secTotals = {"ক":0, "খ":0, "":0};
+  (D.classes||[]).forEach(function(c){ byClass[c]=0; attByClass[c]={present:0,absent:0,taken:false}; byClassSec[c]={"ক":0, "খ":0, "":0}; });
   (D.students||[]).forEach(function(x){
     var c = x.className || "অন্যান্য";
-    if(byClass[c]===undefined){ byClass[c]=0; attByClass[c]={present:0,absent:0,taken:false}; }
+    if(byClass[c]===undefined){ byClass[c]=0; attByClass[c]={present:0,absent:0,taken:false}; byClassSec[c]={"ক":0, "খ":0, "":0}; }
     byClass[c]++;
+    /* শাখা হিসাব: ক / খ / শাখা ঠিক হয়নি — পুরনো অন্য মান থাকলে
+       সেটাও নিজের নামে গোনা হয়, যাতে কোনো শাখাই হারিয়ে না যায়। */
+    var sk = secNorm(x.section) || String(x.section || "").trim();
+    byClassSec[c][sk] = (byClassSec[c][sk] || 0) + 1;
+    secTotals[sk] = (secTotals[sk] || 0) + 1;
   });
   var totPresent=0, totAbsent=0, classesTaken=0;
   Object.keys(attByClass).forEach(function(c){
@@ -11561,13 +11813,14 @@ function adminStatsData(){
     });
   });
   return { today:today, total:(D.students||[]).length, byClass:byClass,
+           byClassSec:byClassSec, secTotals:secTotals,
            attByClass:attByClass, totPresent:totPresent, totAbsent:totAbsent,
            classesTaken:classesTaken, teachers:(D.teachers||[]).length };
 }
 function adminStatsSummaryHtml(){
   var st = adminStatsData();
   function box(label, val, sub, color){
-    return '<div style="flex:1;min-width:100px;background:var(--surface);border:1px solid var(--border);border-top:4px solid '+color+';border-radius:14px;padding:12px 10px;text-align:center">'
+    return '<div class="stat-box" style="flex:1;min-width:100px;background:var(--surface);border:1px solid var(--border);border-top:5px solid '+color+';border-radius:14px;padding:12px 10px;text-align:center">'
       + '<div style="font-size:26px;font-weight:800;line-height:1.1">'+bnNum(val)+'</div>'
       + '<div style="font-size:13px;font-weight:700;margin-top:2px">'+label+'</div>'
       + '<div class="dim" style="font-size:11px">'+sub+'</div></div>';
@@ -11580,8 +11833,22 @@ function adminStatsSummaryHtml(){
     + box("আজ অনুপস্থিত", st.totAbsent, bnNum(st.classesTaken)+" ক্লাসের হাজিরা হয়েছে", "#dc2626")
     + box("মোট শিক্ষক", st.teachers, bnNum((D.classes||[]).length)+"টি ক্লাস", "#d97706")
     + '</div>'
+    + statSecChipsHtml(st.secTotals)
     + '<p class="dim small" style="margin:10px 0 0">কোন ক্লাসে কতজন শিক্ষার্থী আর আজ কতজন উপস্থিত — বিস্তারিত দেখতে উপরের <b>📊 পরিসংখ্যান</b> বোতামে চাপ দিন।</p>'
     + '</section>';
+}
+/* শাখা চিপ: ক ও খ সবসময় দুটোই দেখা যায় (০ হলেও), সঙ্গে
+   শাখা-ঠিক-হয়নি আর পুরনো অন্য মান থাকলে সেটাও। */
+function statSecChipsHtml(sec){
+  sec = sec || {};
+  var html = '<div class="stat-sec-row">'
+    + '<span class="stat-sec-chip ka">ক শাখা: '+bnNum(sec["ক"]||0)+' জন</span>'
+    + '<span class="stat-sec-chip kha">খ শাখা: '+bnNum(sec["খ"]||0)+' জন</span>';
+  if(sec[""]) html += '<span class="stat-sec-chip none">শাখা ঠিক হয়নি: '+bnNum(sec[""])+' জন</span>';
+  Object.keys(sec).forEach(function(k){
+    if(k && k!=="ক" && k!=="খ") html += '<span class="stat-sec-chip other">'+esc(k)+': '+bnNum(sec[k])+' জন</span>';
+  });
+  return html + '</div>';
 }
 function adminStatsHtml(){
   var st = adminStatsData();
@@ -11603,10 +11870,12 @@ function adminStatsHtml(){
         + '<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">'+esc(c)+' শ্রেণী</b>'
         + '<span class="pill gold">'+bnNum(n)+' জন</span></div>'
         + '<div style="height:10px;border-radius:999px;background:var(--border);margin:7px 0 5px;overflow:hidden">'
-        + '<div style="height:100%;width:'+pct+'%;border-radius:999px;background:linear-gradient(90deg,#1d4ed8,#0ea5e9)"></div></div>'
-        + '<div style="font-size:13px">'+attTxt+'</div></div>';
+        + '<div style="height:100%;width:'+pct+'%;border-radius:999px;background:linear-gradient(90deg,#0b8a6d,#12b5a5,#f59e0b)"></div></div>'
+        + statSecChipsHtml((st.byClassSec||{})[c])
+        + '<div style="font-size:13px;margin-top:6px">'+attTxt+'</div></div>';
     }).join("");
     html += '<p style="margin:12px 0 0;font-size:16px"><b>সব ক্লাস মিলিয়ে মোট শিক্ষার্থী: '+bnNum(st.total)+' জন</b></p>'
+      + statSecChipsHtml(st.secTotals)
       + '<p class="dim small" style="margin:4px 0 0">আজ ('+fmtDateBn(st.today)+') সব ক্লাস মিলিয়ে উপস্থিত '+bnNum(st.totPresent)+' জন, অনুপস্থিত '+bnNum(st.totAbsent)+' জন। '
       + bnNum(st.classesTaken)+'টি ক্লাসের হাজিরা নেওয়া হয়েছে।</p>';
   }
