@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2015-pushtest" />
+<meta name="app-version" content="20261231-2100-pushsound" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -2268,6 +2268,18 @@ function refreshAuthToken(cb){
     fbAuthUser.getIdToken(true).then(function(tok){ fbIdToken = tok || ""; if(cb) cb(); }).catch(function(){ fbIdToken = ""; if(cb) cb(); });
   }catch(e){ fbIdToken = ""; if(cb) cb(); }
 }
+/* Soft token refresh: ID tokens expire after ~1 hour and fbIdToken
+   was only refreshed at login — after that every private REST read
+   (complaint replies, student বার্তা) carried an expired token and
+   was silently denied, so replies stayed "অপেক্ষমাণ" (31 Dec).
+   getIdToken(false) returns the cached token or refreshes it only
+   when expired. */
+function refreshAuthTokenSoft(cb){
+  if(!fbAuthUser){ if(cb) cb(); return; }
+  try{
+    fbAuthUser.getIdToken(false).then(function(tok){ if(tok) fbIdToken = tok; if(cb) cb(); }).catch(function(){ if(cb) cb(); });
+  }catch(e){ if(cb) cb(); }
+}
 function onAuthSignedIn(user, done){
   fbAuthUser = user || null; authMode = "auth";
   try{ localStorage.setItem(AUTH_ACTIVE_KEY, "1"); }catch(e){}
@@ -3363,7 +3375,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 20, versionName: "1.0.19", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 21, versionName: "1.0.20", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -4088,7 +4100,18 @@ function fetchGuardianMessages(done, force){
   if(!base){ if(done) done(); return; }
   guardianMsgLoading = true;
   var ph = normPhone(guardianPhone);
-  fetch(base + "/schoolApp/v1/private/guardianMessages/" + ph + ".json", { cache: "no-store" })
+  /* Rules v3: this read needs the student's Auth token — without
+     ?auth= it was always denied and admin বার্তা never arrived. */
+  refreshAuthTokenSoft(function(){
+  fetch(base + "/schoolApp/v1/private/guardianMessages/" + ph + ".json" + authQuery(), { cache: "no-store" })
+    .then(function(r){
+      if((r.status===401 || r.status===403) && fbAuthUser){
+        return new Promise(function(res){ refreshAuthToken(function(){
+          fetch(base + "/schoolApp/v1/private/guardianMessages/" + ph + ".json" + authQuery(), { cache: "no-store" }).then(res, function(){ res(r); });
+        }); });
+      }
+      return r;
+    })
     .then(function(r){ if(!r.ok) throw new Error("http " + r.status); return r.json(); })
     .then(function(val){
       guardianMsgLoading = false; guardianMsgLoaded = true;
@@ -4101,6 +4124,7 @@ function fetchGuardianMessages(done, force){
       renderFromSync();
     })
     .catch(function(){ guardianMsgLoading = false; if(done) done(); });
+  });
 }
 /* Live chat (v1.0.16): while the guardian has the বার্তা tab open,
    re-fetch their own subtree every ~15s so the admin's reply appears
@@ -4131,7 +4155,7 @@ function markGuardianMessagesRead(){
   var base = fcmDbBase();
   list.forEach(function(m){
     m.read = true;
-    if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/private/guardianMessages/" + ph + "/" + m.id + ".json", {
+    if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/private/guardianMessages/" + ph + "/" + m.id + ".json" + authQuery(), {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(m)
       })); }
   });
@@ -4148,7 +4172,7 @@ function pushGuardianMessageToPrivate(m){
     try{ return confirmWrite(fbPriv.child("guardianMessages").child(m.guardianPhone).child(m.id).set(payload)); }catch(e){}
   }
   var base = fcmDbBase();
-  if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/private/guardianMessages/" + m.guardianPhone + "/" + m.id + ".json", {
+  if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/private/guardianMessages/" + m.guardianPhone + "/" + m.id + ".json" + authQuery(), {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
     })); }
   return Promise.resolve(isLocalOnlyMode() && persistLocal());
@@ -4158,7 +4182,7 @@ function deleteGuardianMessageFromPrivate(ph, id){
     try{ fbPriv.child("guardianMessages").child(ph).child(id).remove().catch(function(){}); return; }catch(e){}
   }
   var base = fcmDbBase();
-  if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/private/guardianMessages/" + ph + "/" + id + ".json", { method: "DELETE" })); }
+  if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/private/guardianMessages/" + ph + "/" + id + ".json" + authQuery(), { method: "DELETE" })); }
 }
 function deleteGuardianMessage(id){
   var foundPh = "";
@@ -7649,9 +7673,9 @@ function pushDeletionToPrivate(r){
   return Promise.resolve(isLocalOnlyMode() && persistLocal());
 }
 var ownComplaintsChecked = 0; var complaintPollTimer = null;
-function fetchOwnComplaintReplies(){
+function fetchOwnComplaintReplies(force){
   if(isAdmin() || !D.complaints.length) return;
-  if(Date.now() - ownComplaintsChecked < 8000) return;
+  if(!force && Date.now() - ownComplaintsChecked < 8000) return;
   var base = fcmDbBase();
   if(!base) return;
   ownComplaintsChecked = Date.now();
@@ -7659,10 +7683,18 @@ function fetchOwnComplaintReplies(){
     complaintPollTimer = setTimeout(function(){ complaintPollTimer = null; if(ui.tab === "complaints") fetchOwnComplaintReplies(); }, 12000);
   }
   var changed = false;
-  var chain = Promise.resolve();
+  var chain = new Promise(function(res){ refreshAuthTokenSoft(res); });
   D.complaints.slice(0, 20).forEach(function(c){
     chain = chain.then(function(){
       return fetch(base + "/schoolApp/v1/private/complaints/" + c.id + ".json" + authQuery(), { cache: "no-store" })
+        .then(function(r){
+          if((r.status===401 || r.status===403) && fbAuthUser){
+            return new Promise(function(res){ refreshAuthToken(function(){
+              fetch(base + "/schoolApp/v1/private/complaints/" + c.id + ".json" + authQuery(), { cache: "no-store" }).then(res, function(){ res(r); });
+            }); });
+          }
+          return r;
+        })
         .then(function(r){ if(!r.ok) throw new Error("http " + r.status); return r.json(); })
         .then(function(srv){
           if(srv === null){
@@ -7679,6 +7711,9 @@ function fetchOwnComplaintReplies(){
   });
   chain.then(function(){ if(changed){ persistLocal(); if(ui.tab === "complaints") render(); } });
 }
+function myDeletedComplaintIds(){
+  try{ var v=JSON.parse(localStorage.getItem("school-my-complaints-deleted")||"[]"); return Array.isArray(v)?v.map(String):[]; }catch(e){ return []; }
+}
 function complaintCardHtml(c, adminView){
   var html = '<article class="notice"><h3 style="font-size:15px">'+esc(c.name)
     + (c.className ? ' &nbsp;<span class="pill gold">'+esc(c.className)+"</span>" : "")
@@ -7693,6 +7728,8 @@ function complaintCardHtml(c, adminView){
       + '<label class="f"><span>উত্তর লিখুন</span><textarea name="reply" placeholder="শিক্ষার্থীকে উত্তর লিখুন…" aria-label="উত্তর লিখুন">'+esc(c.reply || "")+"</textarea></label>"
       + '<div class="row-btns"><button type="submit" class="btn small">উত্তর পাঠান</button>'
       + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="complaint" data-id="'+esc(c.id)+'\" data-label="এই অভিযোগটি মুছে ফেলবেন?">মুছুন</button></div></form>';
+  } else {
+    html += '<div class="row-btns" style="margin-top:8px"><button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="owncomplaint" data-id="'+esc(c.id)+'\" data-label="আপনার এই অভিযোগটি মুছে ফেলবেন?">মুছুন</button></div>';
   }
   return html + "</article>";
 }
@@ -8225,10 +8262,11 @@ function complaintsHtml(){
     + '<label class="f"><span>আপনার অভিযোগ</span><textarea name="text" required placeholder="সমস্যাটা বিস্তারিত লিখুন…" aria-label="আপনার অভিযোগ"></textarea></label>'
     + '<button type="submit" class="btn wide">অভিযোগ পাঠান</button></form></section>';
   html += '<h2 class="sec-title" style="font-size:15px">'+icon("inbox")+' এই ফোন থেকে পাঠানো অভিযোগ</h2>';
-  if(!D.complaints.length){
+  var myComplaints = complaintsToArray(D.complaints).filter(function(c){ return !myDeletedComplaintIds().includes(String(c.id)); });
+  if(!myComplaints.length){
     html += '<div class="card empty">এই ফোন থেকে এখনো কোনো অভিযোগ পাঠানো হয়নি।</div>';
   } else {
-    html += complaintsToArray(D.complaints).map(function(c){ return complaintCardHtml(c, false); }).join("");
+    html += myComplaints.map(function(c){ return complaintCardHtml(c, false); }).join("");
   }
   return html;
 }
@@ -11659,6 +11697,7 @@ document.addEventListener("click", function(e){
     var wasMenuOpen = ui.menuOpen;
     ui.tab=el.getAttribute("data-tab"); ui.menuOpen=false; ui.studentDetailId=null; ui.myChildId=null;
     if(ui.tab!=="guardianmsg") stopGuardianChatPoll();
+    if(ui.tab==="complaints") fetchOwnComplaintReplies(true);
     // From the tab bar this takes the fast path — the switch happens in
     // this same tap, never waiting on a full-page rebuild or on sync.
     if(wasMenuOpen) render(); else renderTabSwitch();
@@ -11981,6 +12020,27 @@ document.addEventListener("click", function(e){
     else if(cd.kind==="teacherleave") D.teacherLeaves=(D.teacherLeaves||[]).filter(function(x){ return x.id!==cd.id; });
     else if(cd.kind==="opinion") D.opinions=D.opinions.filter(function(o){ return o.id!==cd.id; });
     else if(cd.kind==="complaint") D.complaints=D.complaints.filter(function(c){ return c.id!==cd.id; });
+    else if(cd.kind==="owncomplaint"){
+      /* Student deleting their OWN complaint. Rules v3 only let an
+         admin delete private/complaints/<id> (student write = create
+         only), so the server copy stays for the admin; we remove it
+         from this phone, remember the id so it never reappears here,
+         and still attempt the server delete in case rules change. */
+      D.complaints=D.complaints.filter(function(c){ return c.id!==cd.id; });
+      try{
+        var delIds=[]; try{ delIds=JSON.parse(localStorage.getItem("school-my-complaints-deleted")||"[]"); }catch(e2){}
+        if(!Array.isArray(delIds)) delIds=[];
+        if(delIds.indexOf(cd.id)<0) delIds.push(cd.id);
+        localStorage.setItem("school-my-complaints-deleted", JSON.stringify(delIds.slice(-100)));
+      }catch(e){}
+      persistLocal();
+      var cbase=fcmDbBase();
+      if(cbase){ refreshAuthTokenSoft(function(){
+        fetch(cbase + "/schoolApp/v1/private/complaints/" + cd.id + ".json" + authQuery(), { method:"DELETE" }).catch(function(){});
+      }); }
+      render(); toast("অভিযোগটি আপনার ফোন থেকে মুছে ফেলা হয়েছে");
+      return;
+    }
     else if(cd.kind==="deletion") D.deletionRequests=(D.deletionRequests||[]).filter(function(r){ return r.id!==cd.id; });
     else if(cd.kind==="guardian"){
       D.guardians=(D.guardians||[]).filter(function(g){ return normPhone(g.phone)!==normPhone(cd.id); });
