@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-1910-adminpush" />
+<meta name="app-version" content="20261231-1930-studentpush" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -809,6 +809,19 @@ function notifyAdminPush(title, body){
   try{
     fetch("https://ntfy.sh/", { method:"POST", headers:{ "Content-Type":"application/json" },
       body: JSON.stringify({ topic:ADMIN_PUSH_TOPIC, title:title, message:body, priority:4,
+        tags:["school"], click:"https://mdt832325-commits.github.io/khejur-bag-school/" }) }).catch(function(){});
+  }catch(e){}
+}
+/* Instant push to ONE student (APK v1.0.17): the student's APK
+   listens on khejur-student-<phone>-kb7s3 (salt suffix, same in
+   PushService.java) — no separate ntfy app on the student phone.
+   No message text travels, only that a বার্তা arrived. */
+function notifyStudentPush(phone, title, body){
+  try{
+    var ph = normPhone(phone||"");
+    if(!ph) return;
+    fetch("https://ntfy.sh/", { method:"POST", headers:{ "Content-Type":"application/json" },
+      body: JSON.stringify({ topic:"khejur-student-"+ph+"-kb7s3", title:title, message:body, priority:4,
         tags:["school"], click:"https://mdt832325-commits.github.io/khejur-bag-school/" }) }).catch(function(){});
   }catch(e){}
 }
@@ -3347,7 +3360,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 17, versionName: "1.0.16", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 18, versionName: "1.0.17", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -13038,6 +13051,7 @@ document.addEventListener("submit", function(e){
     if(!D.guardianMessages[gph] || typeof D.guardianMessages[gph] !== "object") D.guardianMessages[gph] = {};
     D.guardianMessages[gph][gm.id] = gm;
     ui.gmLastSent = { phone:gph, studentName:st.name };
+    notifyStudentPush(gph, "📩 স্কুল থেকে বার্তা", "অ্যাডমিন বার্তা পাঠিয়েছেন — অ্যাপ খুলে দেখুন");
     render(); toastAfter([save(), pushGuardianMessageToPrivate(gm)], "বার্তা পাঠানো হয়েছে — শুধু ওই শিক্ষার্থী দেখতে পাবেন");
   }
   else if(kind==="guardian-link"){
@@ -13158,6 +13172,7 @@ document.addEventListener("submit", function(e){
     if(!D.guardianMessages[tph] || typeof D.guardianMessages[tph] !== "object") D.guardianMessages[tph] = {};
     D.guardianMessages[tph][rm.id] = rm;
     ui.gmLastSent = { phone:tph, studentName:rst.name };
+    notifyStudentPush(tph, "📩 স্কুল থেকে বার্তা", "অ্যাডমিন উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
     render(); toastAfter([save(), pushGuardianMessageToPrivate(rm)], "উত্তর পাঠানো হয়েছে — শুধু ওই শিক্ষার্থী দেখতে পাবেন");
   }
   else if(kind==="teacher"){
@@ -13404,6 +13419,7 @@ document.addEventListener("submit", function(e){
     var compFound = null;
     D.complaints.forEach(function(c){ if(c.id===cid){ c.reply = creply; c.repliedAt = creply ? new Date().toISOString() : ""; compFound = c; } });
     if(!compFound){ toast("অভিযোগ পাওয়া যায়নি"); return; }
+    if(creply && compFound.phone) notifyStudentPush(compFound.phone, "📩 অভিযোগের উত্তর", "অ্যাডমিন আপনার অভিযোগের উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
     render(); toastAfter([save(), pushComplaintToPrivate(compFound)], "উত্তর পাঠানো হয়েছে — শিক্ষার্থী নিজের অভিযোগে উত্তরটা দেখতে পাবেন");
   }
   else if(kind==="teacher-message"){
