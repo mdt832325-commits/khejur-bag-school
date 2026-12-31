@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#cdeeda" />
-<meta name="app-version" content="20261231-2630-attpush" />
+<meta name="app-version" content="20270101-0015-namefix" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -5006,10 +5006,17 @@ function entryNoticesHtml(){
       return '<div class="att-row"><div class="grow"><b>'+esc(n.title||"")+'</b><div class="dim small">'+fmtDateBn(n.createdAt)+'</div></div></div>';
     }).join("");
 }
+function fixHeadTeacherName(v){
+  /* Owner correction 2027-01-01: head teacher name spelling.
+     Display-only mapping for any server-stored old spelling;
+     server data itself is never rewritten from here. */
+  return String(v||"").split("মোহাম্মদ কামরুন জামান").join("মোহাম্মদ কামরুজ্জামান")
+                      .split("কামরুন জামান").join("কামরুজ্জামান");
+}
 function entryAboutHtml(s){
   /* s is D.settings; the address comes from settings when the admin has
      set it, otherwise the school's real address (owner, 2026-11-16).
-     Founded 2012; head teacher Mohammad Kamrun Zaman; phone 01913130332
+     Founded 2012; head teacher Mohammad Kamruzzaman (spelling corrected by owner 2027-01-01); phone 01913130332
      (owner, 2026-11-16). The phone is a fixed fact here because
      settings has no phone field. */
   var name = (s && s.nameBn) || SCHOOL_NAME;
@@ -5023,7 +5030,7 @@ function entryAboutHtml(s){
     + '</div>'
     + '<div class="about-rows">'
     + '<p><span class="about-ico">📅</span><span>প্রতিষ্ঠিত: ২০১২</span></p>'
-    + '<p><span class="about-ico">👨‍🏫</span><span>প্রধান শিক্ষক: মোহাম্মদ কামরুন জামান</span></p>'
+    + '<p><span class="about-ico">👨‍🏫</span><span>প্রধান শিক্ষক: মোহাম্মদ কামরুজ্জামান</span></p>'
     + '<p><span class="about-ico">📍</span><span>ঠিকানা: '+esc(addr)+'</span></p>'
     + '<p><span class="about-ico">📞</span><span>ফোন: ০১৯১৩১৩০৩৩২</span></p>'
     + '</div>'
@@ -8289,14 +8296,14 @@ function founderHtml(s, big){
   return '<div class="founder-card">'
     + (safeImg(s.founderPhoto) ? '<img src="'+safeImg(s.founderPhoto)+'" alt="প্রতিষ্ঠাতার ছবি" />' : '<div class="avatar-fallback">'+icon("landmark","lg")+"</div>")
     + '<div style="min-width:0"><span class="chip">'+esc(s.founderTitle||"প্রতিষ্ঠাতা")+"</span>"
-    + "<h3>"+esc(s.founderName||"")+"</h3>"
+    + "<h3>"+esc(fixHeadTeacherName(s.founderName))+"</h3>"
     + (s.founderBio?'<p style="margin:4px 0 0">'+esc(s.founderBio)+"</p>":"")
     + "</div></div>";
 }
 
 function photoStripHtml(s){
   var items = [];
-  if(s.founderPhoto) items.push({img:s.founderPhoto, name:s.founderName||"প্রতিষ্ঠাতা", sub:s.founderTitle||"প্রতিষ্ঠাতা"});
+  if(s.founderPhoto) items.push({img:s.founderPhoto, name:fixHeadTeacherName(s.founderName)||"প্রতিষ্ঠাতা", sub:s.founderTitle||"প্রতিষ্ঠাতা"});
   D.teachers.forEach(function(t){ if(t.photo) items.push({img:t.photo, name:t.name, sub:teacherListSubHtml(t)}); });
   ((isGuardian() && !isAdmin() && !isTeacher()) ? myChildren()
     : ((isTeacher() && !isAdmin()) ? D.students.filter(function(x){ return ctStudentVisible(x); }) : D.students))
@@ -13337,7 +13344,7 @@ function adminSettingsHtml(){
   html += '<section class="card"><h2 class="sec-title">'+icon("landmark")+' প্রতিষ্ঠাতা পরিচিতি</h2>'
     + '<form data-form="founder">'
     + photoPickHtml("founder", ui.pendingFounderPhoto || s.founderPhoto || "")
-    + '<label class="f"><span>প্রতিষ্ঠাতার নাম</span><input type="text" name="founderName" value="'+esc(s.founderName)+'" / aria-label="প্রতিষ্ঠাতার নাম" /></label>'
+    + '<label class="f"><span>প্রতিষ্ঠাতার নাম</span><input type="text" name="founderName" value="'+esc(fixHeadTeacherName(s.founderName))+'" / aria-label="প্রতিষ্ঠাতার নাম" /></label>'
     + '<label class="f"><span>পদবি</span><input type="text" name="founderTitle" value="'+esc(s.founderTitle)+'" / aria-label="পদবি" /></label>'
     + '<label class="f"><span>সংক্ষিপ্ত পরিচিতি</span><textarea name="founderBio" aria-label="সংক্ষিপ্ত পরিচিতি">'+esc(s.founderBio)+"</textarea></label>"
     + '<button type="submit" class="btn wide">সংরক্ষণ করুন</button></form></section>';
