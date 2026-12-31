@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2400-blankfix" />
+<meta name="app-version" content="20261231-2415-homeworkpush" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -982,6 +982,27 @@ function broadcastPush(phones, title, body){
     });
   }
   return batch(0);
+}
+/* Homework push (31 Dec night): publishing homework NEVER called
+   sendPush, so students got no notification at all. Recipients =
+   that class's families only (linked numbers + guardian accounts
+   whose profile class matches — the unlinked student included),
+   deduped, same topic/broadcast as notices. */
+function homeworkPushRecipients(className){
+  var seen = {}, out = [];
+  function add(x){ var n = normPhone(x||""); if(n && n.length>=10 && !seen[n]){ seen[n]=true; out.push(n); } }
+  (D.students||[]).forEach(function(x){ if(x && x.className===className) studentGuardianPhones(x).forEach(add); });
+  (D.guardians||[]).forEach(function(g){ if(g && String(g.profileClass||"")===String(className||"")) add(g.phone); });
+  return out;
+}
+function pushHomeworkToClass(hw){
+  var phones = homeworkPushRecipients(hw.className);
+  if(!phones.length) return;
+  broadcastPush(phones, "📚 নতুন হোমওয়ার্ক",
+    (hw.subject?hw.subject+" — ":"")+hw.className+" শ্রেণীর হোমওয়ার্ক দেওয়া হয়েছে"+(hw.dueDate?", জমা: "+fmtDateBn(hw.dueDate):"")+" — অ্যাপ খুলে দেখুন").then(function(r){
+    toast("হোমওয়ার্কের নোটিফিকেশন পাঠানো হয়েছে "+bnNum(r.sent)+"টি ফোনে"
+      + (r.failed ? " ("+bnNum(r.failed)+"টি যায়নি)" : ""));
+  });
 }
 function pushNoticeToAll(notice){
   var phones = noticePushRecipients(notice);
@@ -3204,6 +3225,19 @@ function guardianClassScope(){
   if(!isGuardian() || isAdmin() || isTeacher()) return null;
   var out=[];
   myChildren().forEach(function(s){ if(s.className && out.indexOf(s.className)<0) out.push(s.className); });
+  /* Unlinked student (login phone not yet linked to a record by
+     the admin — 31 Dec night: homework "যায় না"): scope was []
+     and [] is truthy, so the homework/routine/exam filter
+     dropped EVERYTHING even though the student had told us
+     their class at signup. Fall back to their OWN profile
+     class only — never another class. */
+  if(!out.length){
+    try{
+      var acc = guardianPhone ? guardianByPhone(guardianPhone) : null;
+      var pc = String((acc && acc.profileClass) || (typeof myProfileLocal==="function" ? (myProfileLocal().className||"") : "")).trim();
+      if(pc) out.push(pc);
+    }catch(e){}
+  }
   return out;
 }
 /* ---------------- targeted notices ----------------
@@ -14537,8 +14571,19 @@ document.addEventListener("submit", function(e){
     var op = { id:uid(), name:v("name"), className:v("className")||"", text:v("text"), createdAt:new Date().toISOString() };
     D.opinions.unshift(op);
     render();
-    toastAfter(isAdmin() ? save() : pushOpinionToPublic(op),
-      "আপনার মতামত প্রকাশ হয়েছে — সবাই এখন দেখতে পাবেন");
+    var opSave = isAdmin() ? save() : pushOpinionToPublic(op);
+    toastAfter(opSave, "আপনার মতামত প্রকাশ হয়েছে — সবাই এখন দেখতে পাবেন");
+    /* Instant admin push with sound (31 Dec night): মতামত had NO
+       sendPush at all — only the ~5-min native poller buzzed, on
+       its own channel that can sit silent on the admin phone, so
+       the notification arrived with no sound. This rides the
+       proven instant-push channel; PushService already advances
+       the opinion poller stamp on any admin-topic push, so the
+       poller will not buzz a second time. Admin posting their
+       own opinion does not buzz themselves. */
+    if(!isAdmin()) Promise.resolve(opSave).then(function(ok){
+      if(ok) notifyAdminPush("💬 নতুন মতামত", (op.name||"শিক্ষার্থী")+" মতামত পাঠিয়েছে — অ্যাপ খুলে দেখুন");
+    });
   }
   else if(kind==="deletion-request"){
     var dr = { id:uid(), name:v("name"), phone:(isGuardian() && guardianPhone) ? normPhone(guardianPhone) : normPhone(v("phone")||""), childName:v("childName"), className:v("className")||"", reason:v("reason"), createdAt:new Date().toISOString() };
@@ -14778,9 +14823,13 @@ document.addEventListener("submit", function(e){
     if(!isAdmin() && !isTeacher()){ toast("শুধু অ্যাডমিন বা শিক্ষক হোমওয়ার্ক দিতে পারেন"); return; }
     if(!teacherClassAllowed(v("className"))){ toast("এই শ্রেণী আপনার তালিকায় নেই — শুধু নিজের ক্লাসের হোমওয়ার্ক দিতে পারবেন"); return; }
     if(!Array.isArray(D.homework)) D.homework=[];
-    D.homework.unshift({ id:uid(), className:v("className"), subject:v("subject"), text:v("text"), dueDate:v("dueDate"), photos:(ui.pendingHomeworkPhotos||[]).slice(0,HOMEWORK_PHOTOS_MAX), teacher: isAdmin() ? (currentAdmin()?currentAdmin().name:"অ্যাডমিন") : (ui.teacherName||"শিক্ষক"), createdAt:new Date().toISOString() });
+    var newHw = { id:uid(), className:v("className"), subject:v("subject"), text:v("text"), dueDate:v("dueDate"), photos:(ui.pendingHomeworkPhotos||[]).slice(0,HOMEWORK_PHOTOS_MAX), teacher: isAdmin() ? (currentAdmin()?currentAdmin().name:"অ্যাডমিন") : (ui.teacherName||"শিক্ষক"), createdAt:new Date().toISOString() };
+    D.homework.unshift(newHw);
     ui.pendingHomeworkPhotos=[]; ui.homeworkDraft=null;
-    render(); toastAfter(pushTeacherCollection("homework"), "হোমওয়ার্ক দেওয়া হয়েছে — ওই ক্লাসের শিক্ষার্থীরা দেখতে পাবেন");
+    render();
+    var hwSave = pushTeacherCollection("homework");
+    toastAfter(hwSave, "হোমওয়ার্ক দেওয়া হয়েছে — ওই ক্লাসের শিক্ষার্থীরা দেখতে পাবেন");
+    Promise.resolve(hwSave).then(function(ok){ if(ok) pushHomeworkToClass(newHw); });
   }
   else if(kind==="exam"){
     if(!isAdmin() && !isTeacher()){ toast("শুধু অ্যাডমিন বা শিক্ষক পরীক্ষার রুটিন দিতে পারেন"); return; }
