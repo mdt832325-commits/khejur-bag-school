@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2030-complaintreplyfix" />
+<meta name="app-version" content="20261231-2130-wachat-studentpush" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -281,6 +281,32 @@ body.show-fixed-banner.has-ticker .toast{bottom:158px}
 .call-ring{animation:callring 1.2s ease-in-out infinite}
 @keyframes callring{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
 .chat-thread{display:flex;flex-direction:column;gap:8px}
+/* WhatsApp-style বার্তা (31 Dec): beige thread, green own bubble,
+   white other bubble, date pills, sticky input bar. */
+.wa-thread{background:#ece5dd;border-radius:16px;padding:12px 10px;display:flex;flex-direction:column;gap:3px;overflow-x:hidden}
+.wa-row{display:flex;margin:2px 0}
+.wa-row.own{justify-content:flex-end}
+.wa-bubble{max-width:82%;padding:7px 10px 5px;border-radius:12px;box-shadow:0 1px 1px rgba(0,0,0,.13);color:#111b21;background:#fff;border-top-left-radius:2px}
+.wa-row.own .wa-bubble{background:#d9fdd3;border-radius:12px;border-top-right-radius:2px}
+.wa-text{white-space:pre-wrap;word-break:break-word;font-size:15.5px;line-height:1.45}
+.wa-meta{float:right;margin:8px 0 0 10px;font-size:11px;color:#667781;white-space:nowrap}
+.wa-meta .wa-tick{font-size:12px;letter-spacing:-3px;margin-left:3px}
+.wa-meta .wa-seen{color:#53bdeb}
+.wa-day{align-self:center;background:#fff;color:#54656f;font-size:12px;font-weight:600;padding:5px 12px;border-radius:8px;box-shadow:0 1px 1px rgba(0,0,0,.13);margin:10px 0 6px}
+.wa-inputbar{position:sticky;bottom:8px;z-index:20;display:flex;gap:8px;align-items:flex-end;margin-top:10px;background:transparent}
+.wa-inputbar textarea{flex:1;min-width:0;border:none;border-radius:24px;padding:12px 16px;font-size:16px;box-shadow:0 1px 3px rgba(0,0,0,.2);resize:none;max-height:120px;background:#fff;color:#111b21}
+.wa-send{flex:none;width:48px;height:48px;border:none;border-radius:50%;background:#00a884;color:#fff;font-size:20px;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.wa-conv{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:var(--surface);border:none;border-bottom:1px solid var(--border);padding:12px 6px;cursor:pointer;color:var(--text)}
+.wa-avatar{flex:none;width:50px;height:50px;border-radius:50%;background:#00a884;color:#fff;display:grid;place-items:center;font-size:20px;font-weight:800;overflow:hidden}
+.wa-avatar img{width:100%;height:100%;object-fit:cover}
+.wa-conv-main{flex:1;min-width:0}
+.wa-conv-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.wa-conv-name{font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wa-conv-time{flex:none;font-size:12px;color:#667781}
+.wa-conv-time.unread{color:#00a884;font-weight:700}
+.wa-conv-bottom{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-top:2px}
+.wa-conv-prev{flex:1;min-width:0;font-size:14px;color:#667781;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wa-badge{flex:none;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:#25d366;color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center}
 /* ---------- সাপ্তাহিক কুইজ + চাকা (2026-11-21): আলাদা রঙিন লুক ---------- */
 .dq-hero{position:relative;overflow:hidden;background:#1e3a8a;color:#fff;border-radius:24px;padding:20px 18px 16px;box-shadow:0 10px 28px rgba(30,58,138,.35);text-align:center}
 .dq-hero::before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 18% 0%,rgba(255,255,255,.35),transparent 42%),radial-gradient(circle at 88% 110%,rgba(255,214,64,.35),transparent 45%);pointer-events:none}
@@ -820,13 +846,49 @@ function notifyAdminPush(title, body){
    PushService.java) — no separate ntfy app on the student phone.
    No message text travels, only that a বার্তা arrived. */
 function notifyStudentPush(phone, title, body){
+  /* Accepts ONE number or an ARRAY of numbers. Root cause of
+     "student notification আসে না" (31 Dec): admin actions pushed
+     only to the student RECORD's first/chosen number, while the
+     student phone subscribes with its LOGIN number — when those
+     differ (second linked number, self-registered number) the
+     push went to a topic nobody listens to. Callers now pass
+     every linked number; duplicates are removed here. */
+  var list = Array.isArray(phone) ? phone : [phone];
+  var seen = {}, jobs = [];
+  list.forEach(function(x){
+    var ph = normPhone(x||"");
+    if(!ph || seen[ph]) return;
+    seen[ph] = true;
+    try{
+      jobs.push(fetch("https://ntfy.sh/", { method:"POST", keepalive:true, headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ topic:"khejur-student-"+ph+"-kb7s3", title:title, message:body, priority:4,
+          tags:["school"], click:"https://mdt832325-commits.github.io/khejur-bag-school/" }) }));
+    }catch(e){}
+  });
+  return Promise.all(jobs);
+}
+/* Push to every number linked to a student record, plus any extra
+   numbers the caller knows (thread phone / complaint phone). */
+function notifyStudentForStudent(st, extraPhones, title, body){
+  var phones = [];
+  try{ if(st) phones = phones.concat(studentGuardianPhones(st)); }catch(e){}
+  (Array.isArray(extraPhones) ? extraPhones : [extraPhones]).forEach(function(x){ if(x) phones.push(x); });
+  return notifyStudentPush(phones, title, body);
+}
+/* Complaints carry name+class, not a student id: match the record
+   only when exactly ONE student matches, so a push can never go
+   to a different student with the same name. */
+function studentPhonesForComplaint(comp){
+  var phones = [];
+  if(comp && comp.phone) phones.push(comp.phone);
   try{
-    var ph = normPhone(phone||"");
-    if(!ph) return;
-    fetch("https://ntfy.sh/", { method:"POST", keepalive:true, headers:{ "Content-Type":"application/json" },
-      body: JSON.stringify({ topic:"khejur-student-"+ph+"-kb7s3", title:title, message:body, priority:4,
-        tags:["school"], click:"https://mdt832325-commits.github.io/khejur-bag-school/" }) }).catch(function(){});
+    var matches = (D.students||[]).filter(function(x){
+      return x && comp && String(x.name||"")===String(comp.name||"")
+        && (!comp.className || String(x.className||"")===String(comp.className||""));
+    });
+    if(matches.length===1) phones = phones.concat(studentGuardianPhones(matches[0]));
   }catch(e){}
+  return phones;
 }
 /* In-app admin alert for new guardian messages + complaints (toast,
    sound, vibration, browser notification) — same style as the
@@ -3402,7 +3464,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 21, versionName: "1.0.20", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 22, versionName: "1.0.21", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -3534,6 +3596,10 @@ function stopWebAudioOnExit(){
 }
 document.addEventListener("visibilitychange", function(){
   try{ if(document.hidden) stopWebAudioOnExit(); }catch(e){}
+  /* Back to foreground = re-assert login phone/admin flag to the
+     APK, reviving the push service if a battery killer stopped
+     it while the app was away (student notification, 31 Dec). */
+  try{ if(!document.hidden && (sessionPhone || guardianPhone)) syncNativeDeviceFlags(); }catch(e){}
 });
 window.addEventListener("pagehide", function(){
   try{ stopWebAudioOnExit(); }catch(e){}
@@ -4231,114 +4297,91 @@ function guardianMessageCardHtml(m, canDelete){
   }
   return html + "</article>";
 }
-/* Live-chat bubble (v1.0.16): one message in a thread. Own messages
-   (the side viewing the thread) sit on the right in gold — the same
-   gold/white pairing as the app's gold buttons; the other side's sit
-   on the left on the app's neutral surface. Time is small under the
-   text. */
+/* WhatsApp-style chat helpers (31 Dec): time inside the bubble,
+   date separator pills, sent/seen ticks from the existing read
+   flag (own message read=true means the other side opened it). */
+function waTime(iso){
+  if(!iso) return "";
+  var d = new Date(iso);
+  if(isNaN(d.getTime())) return "";
+  try{ return new Intl.DateTimeFormat("bn",{hour:"numeric",minute:"2-digit"}).format(d); }
+  catch(e){ return d.toTimeString().slice(0,5); }
+}
+function waDayKey(iso){
+  var d = new Date(iso||"");
+  if(isNaN(d.getTime())) return "";
+  return d.getFullYear()+"-"+d.getMonth()+"-"+d.getDate();
+}
+function waDayLabel(iso){
+  var d = new Date(iso||"");
+  if(isNaN(d.getTime())) return "";
+  var now = new Date();
+  var key = waDayKey(iso);
+  if(key === waDayKey(now.toISOString())) return "আজ";
+  var y = new Date(now.getTime() - 86400000);
+  if(key === waDayKey(y.toISOString())) return "গতকাল";
+  try{ return new Intl.DateTimeFormat("bn",{day:"numeric",month:"long",year:"numeric"}).format(d); }
+  catch(e){ return fmtDateBn(iso); }
+}
+function waListTime(iso){
+  if(!iso) return "";
+  var label = waDayLabel(iso);
+  if(label === "আজ") return waTime(iso);
+  if(label === "গতকাল") return "গতকাল";
+  var d = new Date(iso);
+  if(isNaN(d.getTime())) return "";
+  try{ return new Intl.DateTimeFormat("bn",{day:"numeric",month:"short"}).format(d); }
+  catch(e){ return label; }
+}
+function waTicksHtml(m, own){
+  if(!own) return "";
+  return m && m.read
+    ? ' <span class="wa-tick wa-seen" title="দেখা হয়েছে">✓✓</span>'
+    : ' <span class="wa-tick" title="পাঠানো হয়েছে">✓</span>';
+}
+/* One thread with date separators. items: [{m, own, bot}] oldest
+   first; bot "q"/"a" keeps the help-bot look. */
+function waThreadHtml(items){
+  var html = '<div class="wa-thread">';
+  var lastDay = "";
+  (items||[]).forEach(function(t){
+    var dk = waDayKey(t.m && t.m.createdAt);
+    if(dk && dk !== lastDay){ html += '<div class="wa-day">'+esc(waDayLabel(t.m.createdAt))+'</div>'; lastDay = dk; }
+    if(t.bot === "a") html += helpBotBubbleHtml(t.m);
+    else html += guardianChatBubbleHtml(t.m, !!t.own);
+  });
+  return html + '</div>';
+}
+function waInputBarHtml(formKind, placeholder){
+  return '<form data-form="'+formKind+'" class="wa-inputbar">'
+    + '<textarea name="text" rows="1" required placeholder="'+esc(placeholder)+'" aria-label="বার্তা"></textarea>'
+    + '<button type="submit" class="wa-send" aria-label="পাঠান">➤</button></form>';
+}
+/* Live-chat bubble: WhatsApp look — own green on the right, other
+   white on the left, time + ticks bottom-right inside the bubble. */
 function guardianChatBubbleHtml(m, own){
-  var time = m.createdAt ? fmtDateBn(m.createdAt) : "";
-  /* Missed call: an admin call that rang 10 minutes with no answer is left
-     here as a বার্তা entry (callMissed:true) so the guardian sees it
-     in this same thread. It is NOT a normal message — a red "missed
-     call" card with the time, never a reply bubble. */
+  var time = waTime(m.createdAt);
   if(m.callMissed){
-    return '<div style="display:flex;margin:6px 0;justify-content:flex-start">'
-      + '<div style="max-width:82%;padding:9px 13px;border-radius:14px;background:#fef2f2;color:#991b1b;border:1px solid #fecaca">'
+    return '<div class="wa-row"><div class="wa-bubble" style="background:#fef2f2;color:#991b1b">'
       + '<div style="font-size:15px;font-weight:700">📞 মিসড কল</div>'
-      + '<div style="white-space:pre-wrap;word-break:break-word">'+esc(m.text||"")+'</div>'
-      + (time ? '<div style="font-size:11px;opacity:.75;margin-top:2px">'+esc(time)+'</div>' : '')
+      + '<div class="wa-text">'+esc(m.text||"")+'</div>'
+      + (time ? '<span class="wa-meta">'+esc(time)+'</span>' : '')
       + '</div></div>';
   }
-  var bg = own
-    ? 'background:linear-gradient(135deg,#d97706,#b45309);color:#fff'
-    : 'background:var(--surface-alt);color:var(--text);border:1px solid var(--border)';
-  return '<div style="display:flex;margin:6px 0;'+(own?'justify-content:flex-end':'justify-content:flex-start')+'">'
-    + '<div style="max-width:82%;padding:9px 13px;border-radius:14px;'+bg+'">'
-    + '<div style="white-space:pre-wrap;word-break:break-word">'+esc(m.text||"")+'</div>'
-    + (time ? '<div style="font-size:11px;opacity:.75;margin-top:2px">'+esc(time)+'</div>' : '')
+  return '<div class="wa-row'+(own?' own':'')+'"><div class="wa-bubble">'
+    + '<span class="wa-meta">'+esc(time)+waTicksHtml(m, own)+'</span>'
+    + '<div class="wa-text">'+esc(m.text||"")+'</div>'
     + '</div></div>';
-}
-/* ---------------- সাহায্য বট (help bot) ----------------
-   The guardian's বার্তা tab answers the most common questions
-   instantly, on this phone only — it is NOT a real AI, it only
-   matches pre-written answers (HELP_FAQS). A question the bot
-   answers is NEVER written to Firebase: it stays in the in-memory
-   list helpBotLocal, so the admin never sees it, it never appears
-   in the admin's conversation list, never changes any unread count
-   and never buzzes the admin. A question with no match goes to the
-   admin exactly as before (direction "guardian").
-   Matching: single-word keys match a word START (so "রেজাল্টটা"
-   matches "রেজাল্ট" but "অফিস" never matches "ফি" and "ফিরে"
-   never matches "ফি" — very short keys, 2 chars or less, match
-   whole words only); multi-word keys match as a phrase. Score =
-   number of matched keys; best score wins, first best on ties. */
-var HELP_FAQS = [
-  { keys:["রেজাল্ট","ফলাফল","পরীক্ষার ফল","রেজালট"], answer:"'রেজাল্ট ও ফি' ট্যাবে যান — সেখানে নিজের রেজাল্ট ও ফি দেখতে পাবেন। দেখতে শিক্ষার্থী লগইন করতে হবে (আপনার ফোন নম্বর + পাসওয়ার্ড)।" },
-  { keys:["হাজিরা","হাজির","উপস্থিতি"], answer:"'হাজিরা' ট্যাবে যান — সেখানে আপনার ক্লাসের হাজিরা দেখতে পাবেন। দেখতে শিক্ষার্থী লগইন করতে হবে।" },
-  { keys:["ফি","বেতন","ফিস"], answer:"'রেজাল্ট ও ফি' ট্যাবে যান — সেখানে মাসিক ফি ও কত বাকি আছে দেখতে পাবেন। দেখতে শিক্ষার্থী লগইন করতে হবে।" },
-  { keys:["পাসওয়ার্ড","পাসওয়ার্ড"], answer:"অ্যাকাউন্ট খোলার সময় ইমেইল দিয়ে থাকলে লগইন পর্দায় 'পাসওয়ার্ড ভুলে গেছি' চাপলে রিসেট লিংক আসবে। ইমেইল না দিয়ে থাকলে অ্যাডমিনকে বলুন — অ্যাডমিন আপনার পাসওয়ার্ড রিসেট করে দেবেন। আর লগইন করা থাকলে উপরের ⋮ মেনু থেকে 'পাসওয়ার্ড পরিবর্তন করুন' চাপলেই নিজে বদলে নিতে পারবেন।" },
-  { keys:["লগইন","লগ ইন","ঢুকতে পারছি না","খুলতে পারছি না","সাইন ইন"], answer:"অ্যাডমিন আপনার রেকর্ডে যে ফোন নম্বর বসিয়েছেন, সেই নম্বর + পাসওয়ার্ড দিয়ে লগইন করতে হবে। নম্বরটি যুক্ত না থাকলে অ্যাডমিনকে বলুন — অ্যাডমিন আপনার নম্বরটি রেকর্ডে যুক্ত করে দিলেই লগইন হবে।" },
-  { keys:["নোটিশ","নোটিস","বিজ্ঞপ্তি"], answer:"'নোটিশ' ট্যাবে যান — সব নোটিশ সেখানে থাকে। জরুরি নোটিশ অ্যাপের নিচের লাল বারে ভেসে ওঠে।" },
-  { keys:["রুটিন","সময়সূচি"], answer:"'ক্লাস রুটিন' ট্যাবে যান — সেখানে সপ্তাহের ক্লাসের সময়সূচি দেখতে পাবেন।" },
-  { keys:["হোমওয়ার্ক","হোম ওয়ার্ক","বাড়ির কাজ"], answer:"'হোমওয়ার্ক' ট্যাবে যান — শিক্ষক যে বাড়ির কাজ দিয়েছেন তা সেখানে থাকে।" },
-  { keys:["পরীক্ষা","পরিক্ষা","সিলেবাস"], answer:"'পরীক্ষা' ট্যাবে যান — পরীক্ষার রুটিন ও সিলেবাস সেখানে থাকে।" },
-  { keys:["শিক্ষকের বার্তা","শিক্ষক বার্তা","শিক্ষক মেসেজ","স্যারের বার্তা"], answer:"'শিক্ষক বার্তা' ট্যাবে যান — অ্যাডমিনের পাঠানো শিক্ষকদের বার্তা সেখানে থাকে।" },
-  { keys:["কুইজ","কুইজ প্রতিযোগিতা"], answer:"'কুইজ প্রতিযোগিতা' ট্যাবে যান — খেলার আগে নাম, ফোন, বয়স ও রোল দিয়ে নিবন্ধন করুন, তারপর কুইজ বেছে 'খেলুন' চাপুন।" },
-  { keys:["আপডেট","নতুন ভার্সন","নতুন সংস্করণ"], answer:"অ্যাপ খুললেই নতুন নোটিশ, হাজিরা ও বার্তা নিজে চলে আসে — আলাদা করে কিছু করতে হয় না। নতুন APK এলে অ্যাপের উপরে সোনালি আপডেট কার্ড আসবে, সেখান থেকে আপডেট করুন।" },
-  { keys:["তথ্য মুছে","মুছে ফেলতে","তথ্য মুছতে","ডিলিট"], answer:"'প্রাইভেসি পলিসি' ট্যাবে গিয়ে নিচের 'তথ্য মুছে ফেলার অনুরোধ' ফর্মটি পূরণ করুন — অনুরোধটি শুধু অ্যাডমিন দেখতে পাবেন।" },
-  { keys:["অ্যাডমিনের সাথে যোগাযোগ","অ্যাডমিনের সাথে কথা","অ্যাডমিনকে কিভাবে","অ্যাডমিনের নম্বর","অ্যাডমিনের ফোন"], answer:"এই 'বার্তা' ট্যাবেই অ্যাডমিনকে লিখুন — অ্যাডমিন উত্তর দিলে এখানেই দেখতে পাবেন। জরুরি কিছু হলে অ্যাডমিনকে সরাসরি ফোন করুন।" },
-  { keys:["মতামত","অভিযোগ"], answer:"'মতামত' ট্যাবে আপনার মতামত লিখুন, আর কোনো অভিযোগ থাকলে 'অভিযোগ' ট্যাবে লিখুন — দুটোই অ্যাডমিন দেখেন।" }
-];
-var HELP_BOT_CHIPS = ["রেজাল্ট কই দেখবো?","হাজিরা কই?","ফি কত বাকি?","পাসওয়ার্ড ভুলে গেছি","নোটিশ কই?"];
-/* In-memory only: bot-answered questions live here, never in D and
-   never in Firebase — a reload clears them, which is fine: the
-   guardian can ask again and the bot answers again. */
-var helpBotLocal = [];
-var helpBotSeq = 0;
-function helpBotNormalize(text){
-  return String(text||"").replace(/[^\u0980-\u09FFa-zA-Z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
-}
-function helpBotKeyMatches(q, words, k){
-  var kk = helpBotNormalize(k);
-  if(!kk) return false;
-  if(kk.indexOf(" ") >= 0) return q.indexOf(kk) >= 0;
-  var i;
-  if(kk.length <= 2){
-    for(i=0;i<words.length;i++){ if(words[i] === kk) return true; }
-    return false;
-  }
-  for(i=0;i<words.length;i++){ if(words[i].indexOf(kk) === 0) return true; }
-  return false;
-}
-function helpBotFindAnswer(text){
-  var q = helpBotNormalize(text);
-  if(!q) return "";
-  var words = q.split(" ");
-  var best = "", bestScore = 0;
-  HELP_FAQS.forEach(function(f){
-    var score = 0;
-    f.keys.forEach(function(k){ if(helpBotKeyMatches(q, words, k)) score++; });
-    if(score > bestScore){ bestScore = score; best = f.answer; }
-  });
-  return best;
-}
-function helpBotAddLocal(question, answer){
-  var now = new Date().toISOString();
-  helpBotLocal.push({ id:"botq-" + (++helpBotSeq), text:question, bot:"q", createdAt:now });
-  helpBotLocal.push({ id:"bota-" + (++helpBotSeq), text:answer, bot:"a", createdAt:now });
 }
 /* Bot answer bubble: left side like the admin's, but a pale teal
    bubble with a 🤖 সাহায্য বট label — never the guardian's gold and
    never the admin's neutral surface, so nobody mistakes it for a
    reply from the admin. */
 function helpBotBubbleHtml(m){
-  var time = m.createdAt ? fmtDateBn(m.createdAt) : "";
-  return '<div style="display:flex;margin:6px 0;justify-content:flex-start">'
-    + '<div style="max-width:82%;padding:9px 13px;border-radius:14px;background:#e6f4f1;color:#0b5563;border:1px solid #b7e0d6">'
+  return '<div class="wa-row"><div class="wa-bubble" style="background:#e6f4f1;color:#0b5563">'
     + '<div style="font-size:12px;font-weight:700;margin-bottom:2px">🤖 সাহায্য বট</div>'
-    + '<div style="white-space:pre-wrap;word-break:break-word">'+esc(m.text||"")+'</div>'
-    + (time ? '<div style="font-size:11px;opacity:.75;margin-top:2px">'+esc(time)+'</div>' : '')
+    + '<span class="wa-meta">'+esc(waTime(m.createdAt))+'</span>'
+    + '<div class="wa-text">'+esc(m.text||"")+'</div>'
     + '</div></div>';
 }
 function guardianMessagesHtml(){
@@ -4378,10 +4421,9 @@ function guardianMessagesHtml(){
     html += '<div class="card empty">এখনো কোনো বার্তা আসেনি।<br/>অ্যাডমিনকে কিছু জানাতে চাইলে নিচে লিখে পাঠান।</div>';
   } else {
     markGuardianMessagesRead();
-    html += '<div class="chat-thread">' + thread.map(function(t){
-      if(t.bot==="a") return helpBotBubbleHtml(t.m);
-      return guardianChatBubbleHtml(t.m, t.bot==="q" ? true : gmDirection(t.m)==="guardian");
-    }).join("") + '</div>';
+    html += waThreadHtml(thread.map(function(t){
+      return { m:t.m, bot:t.bot, own: t.bot==="q" ? true : gmDirection(t.m)==="guardian" };
+    }));
   }
   /* Quick questions: tap one and the bot answers instantly. */
   html += '<p class="dim small" style="margin:12px 0 6px">সাধারণ প্রশ্ন — চাপলেই সাথে সাথে উত্তর পাবেন:</p>'
@@ -4390,9 +4432,7 @@ function guardianMessagesHtml(){
     + '</div>';
   /* Reply box: always shown (even with no messages yet) so the
      guardian can start the conversation. */
-  html += '<form data-form="guardian-chat" style="margin-top:12px">'
-    + '<label class="f"><span>অ্যাডমিনকে বার্তা লিখুন</span><textarea name="text" rows="2" required placeholder="যেমন: আমার শিক্ষার্থীর পড়া নিয়ে জানতে চাই…" aria-label="বার্তা"></textarea></label>'
-    + '<button type="submit" class="btn wide">পাঠান</button></form>';
+  html += waInputBarHtml("guardian-chat", "বার্তা লিখুন…");
   return html;
 }
 /* Admin conversation list (v1.0.16): one row per guardian phone with
@@ -4448,15 +4488,13 @@ function adminGuardianMessagesHtml(){
     if(!thread.length){
       th += '<div class="card empty">এই শিক্ষার্থীর সঙ্গে এখনো কোনো বার্তা নেই।</div>';
     } else {
-      th += '<div class="chat-thread">' + thread.map(function(m){ return guardianChatBubbleHtml(m, gmDirection(m)==="admin"); }).join("") + '</div>';
+      th += waThreadHtml(thread.map(function(m){ return { m:m, own: gmDirection(m)==="admin" }; }));
     }
-    th += '<form data-form="guardian-reply" style="margin-top:12px">'
-      + '<label class="f"><span>উত্তর লিখুন</span><textarea name="text" rows="2" required placeholder="শিক্ষার্থীকে উত্তর লিখুন…" aria-label="উত্তর"></textarea></label>'
-      + '<p class="dim small" style="margin:0 0 6px">তৈরি বার্তা (চাপলেই উপরে বসে যাবে):</p>'
+    th += '<p class="dim small" style="margin:10px 0 6px">তৈরি বার্তা (চাপলেই নিচের বাক্সে বসে যাবে):</p>'
       + '<div class="row-btns" style="flex-wrap:wrap">'
       + GM_TEMPLATES.map(function(t){ return '<button type="button" class="mini-btn" data-act="gm-template" data-text="'+esc(t.text)+'">'+esc(t.label)+'</button>'; }).join("")
       + '</div>'
-      + '<button type="submit" class="btn wide" style="margin-top:10px">উত্তর পাঠান</button></form></section>';
+      + waInputBarHtml("guardian-reply", "উত্তর লিখুন…") + '</section>';
     return th;
   }
   var html = '<section class="card"><h2 class="sec-title">'+icon("chat")+' শিক্ষার্থীকে বার্তা</h2>'
@@ -4464,18 +4502,27 @@ function adminGuardianMessagesHtml(){
   var convs = gmConversations();
   if(convs.length){
     html += '<h3 style="margin:10px 0 8px">কথোপকথন ('+bnNum(convs.length)+')</h3>';
-    html += convs.map(function(c){
+    html += '<div>' + convs.map(function(c){
       var lm = c.latest;
-      var who = gmDirection(lm)==="guardian" ? "শিক্ষার্থী: " : "আপনি: ";
+      var ownLast = gmDirection(lm)==="admin";
+      var who = ownLast ? "" : "";
       var pcs = Array.from(lm.text||"");
       var prev = pcs.length > 60 ? pcs.slice(0, 60).join("") + "…" : (lm.text||"");
-      return '<div class="notice" data-act="gm-open-thread" data-phone="'+esc(c.phone)+'" style="cursor:pointer">'
-        + '<h3 style="font-size:15px">'+esc(lm.studentName||"শিক্ষার্থী")
-        + (lm.className?' &nbsp;<span class="pill gold">শ্রেণী: '+esc(lm.className)+'</span>':"")
-        + (c.unread>0 ? ' &nbsp;<span class="pill urgent">'+bnNum(c.unread)+'টি নতুন</span>' : "")
-        + '</h3><div class="meta">'+fmtDateBn(lm.createdAt)+' • ফোন: '+esc(c.phone)+'</div>'
-        + '<p>'+esc(who + prev)+'</p></div>';
-    }).join("");
+      var cst2 = lm.studentId ? (D.students||[]).filter(function(x){ return String(x.id)===String(lm.studentId); })[0] : null;
+      var avatar = (cst2 && safeImg(cst2.photo))
+        ? '<span class="wa-avatar"><img src="'+safeImg(cst2.photo)+'" alt="" /></span>'
+        : '<span class="wa-avatar">'+esc(String(lm.studentName||"শ").trim().charAt(0)||"শ")+'</span>';
+      return '<button type="button" class="wa-conv" data-act="gm-open-thread" data-phone="'+esc(c.phone)+'">'
+        + avatar
+        + '<span class="wa-conv-main"><span class="wa-conv-top">'
+        + '<span class="wa-conv-name">'+esc(lm.studentName||"শিক্ষার্থী")+(lm.className?' <span class="pill gold">'+esc(lm.className)+'</span>':"")+'</span>'
+        + '<span class="wa-conv-time'+(c.unread>0?' unread':'')+'">'+esc(waListTime(lm.createdAt))+'</span></span>'
+        + '<span class="wa-conv-bottom"><span class="wa-conv-prev">'
+        + (ownLast ? waTicksHtml(lm, true).replace('class="wa-tick','class="wa-tick') + ' ' : '')
+        + esc(who + prev)+'</span>'
+        + (c.unread>0 ? '<span class="wa-badge">'+bnNum(c.unread)+'</span>' : '')
+        + '</span></span></button>';
+    }).join("") + '</div>';
   }
   html += '</section>';
   html += '<section class="card"><h2 class="sec-title">'+icon("chat")+' নতুন বার্তা পাঠান</h2>'
@@ -7261,8 +7308,19 @@ function studentDetailHtml(st){
    Resolves the logged-in student's own record directly (linked ids
    in any shape, or phone match), so it works right after
    registration and even when an admin session coexists. */
+/* Student notification test card (31 Dec): same idea as the admin
+   settings card, so a student phone can prove its own push path —
+   status line + a test push to this login number's topic. */
+function studentPushTestCardHtml(){
+  if(!isGuardian()) return "";
+  return '<section class="card" style="margin-top:14px"><h2 class="sec-title" style="font-size:15px">'+icon("bell")+' 🔔 নোটিফিকেশন টেস্ট</h2>'
+    + '<p class="dim small">অ্যাডমিন বার্তা বা অভিযোগের উত্তর পাঠালে অ্যাপ বন্ধ থাকলেও এই ফোনে নোটিফিকেশন আসার কথা। নিচের বোতামে চাপ দিলে এখনই একটা টেস্ট নোটিফিকেশন এই ফোনেই পাঠানো হবে — ফোনের উপরে আওয়াজসহ পপ-আপ উঠলে ব্যবস্থা ঠিক আছে।</p>'
+    + '<p class="small" style="margin:0 0 10px">লগইন নম্বর: <b>'+esc(normPhone(guardianPhone))+'</b><br/>অবস্থা: <b>'+esc(pushStatusText())+'</b></p>'
+    + '<button type="button" class="btn wide" data-act="student-push-test">🔔 নোটিফিকেশন টেস্ট করুন</button></section>';
+}
 function profileLogoutHtml(){
-  return '<section class="card" style="margin-top:14px;text-align:center">'
+  return studentPushTestCardHtml()
+    + '<section class="card" style="margin-top:14px;text-align:center">'
     + '<p class="dim small" style="margin:0 0 10px">ফোন: '+esc(guardianPhone)+'</p>'
     + '<button type="button" class="btn ghost" data-act="guardian-logout">🚪 লগআউট করুন</button></section>';
 }
@@ -11254,7 +11312,7 @@ function pushStatusText(){
       return String(window.Android.getPushStatus() || "");
     }
   }catch(e){}
-  return "এই ফোনে APK-র নোটিফিকেশন সার্ভিস নেই (ব্রাউজার/PWA মোড) — APK v1.0.19 install করুন";
+  return "এই ফোনে APK-র নোটিফিকেশন সার্ভিস নেই (ব্রাউজার/PWA মোড) — APK v1.0.21 install করুন";
 }
 function adminSettingsHtml(){
   var s = D.settings;
@@ -11694,6 +11752,21 @@ function afterRender(){
   callAttachRemoteAudio();
   /* Live chat: while the বার্তা tab is open, keep the thread fresh. */
   if(ui.tab==="guardianmsg"){ fetchGuardianMessages(); if(isGuardian()) scheduleGuardianChatPoll(); }
+  /* WhatsApp thread: jump to the newest message when the thread
+     first opens or a new message lands — not on every poll/render,
+     so reading old messages is never yanked away. */
+  try{
+    var _wa = document.querySelector(".wa-thread");
+    if(_wa){
+      var _rows = _wa.querySelectorAll(".wa-row");
+      var _key = (ui.tab||"")+"|"+(ui.gmThread||"")+"|"+_rows.length+"|"+(_rows.length?_rows[_rows.length-1].textContent.length:0);
+      if(ui._waScrollKey !== _key){
+        var _first = !ui._waScrollKey;
+        ui._waScrollKey = _key;
+        _wa.scrollIntoView({ block:"end", behavior: _first ? "auto" : "smooth" });
+      }
+    } else ui._waScrollKey = "";
+  }catch(e){}
   if(ui.tab==="complaints") fetchOwnComplaintReplies();
   try{ var _imgs=document.querySelectorAll("img:not([loading])"); for(var _ii=0;_ii<_imgs.length;_ii++){ _imgs[_ii].loading="lazy"; _imgs[_ii].decoding="async"; } }catch(e){}
   if(ui.sheet==="share"){
@@ -11892,6 +11965,17 @@ document.addEventListener("click", function(e){
       .then(function(r){
         if(r && r.ok) toast("পাঠানো হয়েছে — ফোনের উপরে নোটিফিকেশন উঠেছে কি না দেখুন। না উঠলে ফোনের Settings → Apps → স্কুল অ্যাপ → Notifications Allow করুন");
         else toast("পাঠানো যায়নি (সার্ভার উত্তর: "+(r?r.status:"?")+") — ইন্টারনেট দেখে আবার চেষ্টা করুন");
+      })
+      .catch(function(){ toast("পাঠানো যায়নি — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন"); });
+  }
+  else if(act==="student-push-test"){
+    syncNativeDeviceFlags();
+    toast("টেস্ট নোটিফিকেশন পাঠানো হচ্ছে…");
+    notifyStudentPush(normPhone(guardianPhone), "🔔 টেস্ট নোটিফিকেশন", "এটা দেখতে পেলে নোটিফিকেশন ব্যবস্থা ঠিক আছে — খেজুরবাগ ডিজিটাল স্কুল টু")
+      .then(function(rs){
+        var ok = rs && rs.length && rs.every(function(r){ return r && r.ok; });
+        if(ok) toast("পাঠানো হয়েছে — ফোনের উপরে নোটিফিকেশন উঠেছে কি না দেখুন। না উঠলে Settings → Apps → স্কুল অ্যাপ → Notifications Allow করুন, আর অ্যাপটা একবার খুলে রাখুন");
+        else toast("পাঠানো যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন");
       })
       .catch(function(){ toast("পাঠানো যায়নি — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন"); });
   }
@@ -13218,7 +13302,7 @@ document.addEventListener("submit", function(e){
     if(!D.guardianMessages[gph] || typeof D.guardianMessages[gph] !== "object") D.guardianMessages[gph] = {};
     D.guardianMessages[gph][gm.id] = gm;
     ui.gmLastSent = { phone:gph, studentName:st.name };
-    notifyStudentPush(gph, "📩 স্কুল থেকে বার্তা", "অ্যাডমিন বার্তা পাঠিয়েছেন — অ্যাপ খুলে দেখুন");
+    notifyStudentForStudent(st, [gph], "📩 স্কুল থেকে বার্তা", "অ্যাডমিন বার্তা পাঠিয়েছেন — অ্যাপ খুলে দেখুন");
     render(); toastAfter([save(), pushGuardianMessageToPrivate(gm)], "বার্তা পাঠানো হয়েছে — শুধু ওই শিক্ষার্থী দেখতে পাবেন");
   }
   else if(kind==="guardian-link"){
@@ -13349,7 +13433,7 @@ document.addEventListener("submit", function(e){
     if(!D.guardianMessages[tph] || typeof D.guardianMessages[tph] !== "object") D.guardianMessages[tph] = {};
     D.guardianMessages[tph][rm.id] = rm;
     ui.gmLastSent = { phone:tph, studentName:rst.name };
-    notifyStudentPush(tph, "📩 স্কুল থেকে বার্তা", "অ্যাডমিন উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
+    notifyStudentForStudent(findStudent(rlast.studentId), [tph], "📩 স্কুল থেকে বার্তা", "অ্যাডমিন উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
     render(); toastAfter([save(), pushGuardianMessageToPrivate(rm)], "উত্তর পাঠানো হয়েছে — শুধু ওই শিক্ষার্থী দেখতে পাবেন");
   }
   else if(kind==="teacher"){
@@ -13612,7 +13696,7 @@ document.addEventListener("submit", function(e){
       D.complaints.unshift(compFound);
     }
     compFound.reply = creply; compFound.repliedAt = creply ? new Date().toISOString() : "";
-    if(creply && compFound.phone) notifyStudentPush(compFound.phone, "📩 অভিযোগের উত্তর", "অ্যাডমিন আপনার অভিযোগের উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
+    if(creply) notifyStudentPush(studentPhonesForComplaint(compFound), "📩 অভিযোগের উত্তর", "অ্যাডমিন আপনার অভিযোগের উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
     persistLocal(); render(); toastAfter(pushComplaintToPrivate(compFound), "উত্তর পাঠানো হয়েছে — শিক্ষার্থী নিজের অভিযোগে উত্তরটা দেখতে পাবেন");
   }
   else if(kind==="teacher-message"){
