@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2145-complaintlookup" />
+<meta name="app-version" content="20261231-2030-complaintreplyfix" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -6529,7 +6529,14 @@ function snapshotFormValues(){
     var els=appEl.querySelectorAll("input,textarea,select");
     for(var i=0;i<els.length;i++){
       var el=els[i];
-      if(el.type==="file" || el.type==="submit" || el.type==="button") continue;
+      /* NEVER snapshot hidden inputs: they carry record identity
+         (complaint-reply id/cphone/ctext...), and restoring them
+         first-match-by-name overwrote the FIRST card's identity with
+         the LAST card's — after a delete that identity no longer
+         existed, so উত্তর পাঠান failed with "অভিযোগ পাওয়া যায়নি"
+         even after reopening the app (31 Dec, proven by simulation).
+         Hidden values always re-render fresh from the record. */
+      if(el.type==="file" || el.type==="submit" || el.type==="button" || el.type==="hidden") continue;
       var form=el.closest("form");
       snap.push({ form:form?form.getAttribute("data-form"):"", name:el.name||"", id:el.id||"", idx:i,
                   value:el.value, checked:!!el.checked, pwShown:(el.type==="text" && el.closest(".pw-wrap")) });
@@ -6541,15 +6548,27 @@ function restoreFormValues(snap){
   if(!snap || !snap.length) return;
   try{
     var els=appEl.querySelectorAll("input,textarea,select");
+    /* Several forms of the SAME kind can be on one page (one
+       complaint-reply form per complaint). Matching only by
+       name+form-kind restored every card's typed reply into the
+       FIRST card. Match by occurrence: the nth snapshotted field of
+       a form+name goes back to the nth such field in the new DOM. */
+    var seen={};
     snap.forEach(function(it){
+      var key=it.form+"|"+it.name;
+      var occ=seen[key]||0; seen[key]=occ+1;
       if(!it.value && !it.checked) return;
-      var match=null;
+      var match=null, count=0;
       for(var i=0;i<els.length;i++){
         var el=els[i];
+        if(el.type==="hidden") continue;
         var form=el.closest("form");
         var fk=form?form.getAttribute("data-form"):"";
         if(it.id && el.id===it.id){ match=el; break; }
-        if(it.name && el.name===it.name && fk===it.form){ match=el; break; }
+        if(it.name && el.name===it.name && fk===it.form){
+          if(count===occ){ match=el; break; }
+          count++;
+        }
       }
       if(!match) return;
       if(match.type==="checkbox" || match.type==="radio") match.checked=it.checked;
@@ -7739,6 +7758,34 @@ function fetchOwnComplaintReplies(force){
   });
   chain.then(function(){ if(changed){ persistLocal(); if(ui.tab === "complaints") render(); } });
 }
+/* Find the complaint an admin reply form refers to. Lookup must
+   NEVER block a reply: id match, then phone+text match (phone
+   normalised, text trimmed — createdAt is not required, it may
+   differ in type/format between copies), then a unique text match,
+   and as a last resort rebuild the record from the card's own
+   hidden fields so the reply still lands on an id-keyed child with
+   the student's phone (31 Dec: repeated "অভিযোগ পাওয়া যায়নি"). */
+function findComplaintForReply(arr, h){
+  h = h || {};
+  var list = complaintsToArray(arr);
+  var found = null;
+  if(h.id) list.forEach(function(c){ if(String(c.id||"")===String(h.id)) found = c; });
+  if(!found && h.ctext){
+    var hp = normPhone(h.cphone||""), ht = String(h.ctext).trim();
+    list.forEach(function(c){
+      if(!found && String(c.text||"").trim()===ht && (!hp || normPhone(c.phone||"")===hp)) found = c;
+    });
+    if(!found){
+      var byText = list.filter(function(c){ return String(c.text||"").trim()===ht; });
+      if(byText.length===1) found = byText[0];
+    }
+  }
+  if(found){ if(!found.id) found.id = h.id || uid(); return found; }
+  if(!h.ctext && !h.cphone && !h.id) return null;
+  return { id: h.id || uid(), name: h.cname||"", phone: normPhone(h.cphone||""),
+    className: h.cclass||"", text: h.ctext||"", createdAt: h.ccreated || new Date().toISOString(),
+    reply:"", repliedAt:"", _rebuiltFromCard:true };
+}
 function myDeletedComplaintIds(){
   try{ var v=JSON.parse(localStorage.getItem("school-my-complaints-deleted")||"[]"); return Array.isArray(v)?v.map(String):[]; }catch(e){ return []; }
 }
@@ -7754,6 +7801,7 @@ function complaintCardHtml(c, adminView){
   if(adminView){
     html += '<form data-form="complaint-reply" style="margin-top:10px"><input type="hidden" name="id" value="'+esc(c.id)+'" />'
       + '<input type="hidden" name="cphone" value="'+esc(c.phone||"")+'" /><input type="hidden" name="ctext" value="'+esc(c.text||"")+'" /><input type="hidden" name="ccreated" value="'+esc(c.createdAt||"")+'" />'
+      + '<input type="hidden" name="cname" value="'+esc(c.name||"")+'" /><input type="hidden" name="cclass" value="'+esc(c.className||"")+'" />'
       + '<label class="f"><span>উত্তর লিখুন</span><textarea name="reply" placeholder="শিক্ষার্থীকে উত্তর লিখুন…" aria-label="উত্তর লিখুন">'+esc(c.reply || "")+"</textarea></label>"
       + '<div class="row-btns"><button type="submit" class="btn small">উত্তর পাঠান</button>'
       + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="complaint" data-id="'+esc(c.id)+'\" data-label="এই অভিযোগটি মুছে ফেলবেন?">মুছুন</button></div></form>';
@@ -13551,22 +13599,18 @@ document.addEventListener("submit", function(e){
     notifyAdminPush("📩 নতুন অভিযোগ", comp.name+" অভিযোগ পাঠিয়েছে — অ্যাপ খুলে দেখুন");
   }
   else if(kind==="complaint-reply"){
-    var cid = v("id"), creply = v("reply");
-    /* D.complaints may be an id-keyed object (private-node shape) or
-       hold records whose inner id was lost — normalize first, compare
-       as strings, and fall back to phone+text+createdAt from the card
-       so a visible complaint can always be answered. */
+    var creply = v("reply");
+    /* A visible complaint can ALWAYS be answered — findComplaintForReply
+       falls back to phone+text and finally rebuilds the record from
+       the card itself, so lookup can never block the reply again. */
     D.complaints = complaintsToArray(D.complaints);
-    var compFound = null;
-    D.complaints.forEach(function(c){ if(cid && String(c.id||"")===String(cid)) compFound = c; });
-    if(!compFound){
-      var cphone = v("cphone"), ctext = v("ctext"), ccreated = v("ccreated");
-      D.complaints.forEach(function(c){
-        if(!compFound && String(c.phone||"")===cphone && String(c.text||"")===ctext && String(c.createdAt||"")===ccreated) compFound = c;
-      });
-    }
+    var compFound = findComplaintForReply(D.complaints,
+      { id:v("id"), cphone:v("cphone"), ctext:v("ctext"), ccreated:v("ccreated"), cname:v("cname"), cclass:v("cclass") });
     if(!compFound){ toast("অভিযোগ পাওয়া যায়নি — অ্যাপটা বন্ধ করে আবার খুলুন"); return; }
-    if(!compFound.id) compFound.id = cid || uid();
+    if(compFound._rebuiltFromCard){
+      delete compFound._rebuiltFromCard;
+      D.complaints.unshift(compFound);
+    }
     compFound.reply = creply; compFound.repliedAt = creply ? new Date().toISOString() : "";
     if(creply && compFound.phone) notifyStudentPush(compFound.phone, "📩 অভিযোগের উত্তর", "অ্যাডমিন আপনার অভিযোগের উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
     persistLocal(); render(); toastAfter(pushComplaintToPrivate(compFound), "উত্তর পাঠানো হয়েছে — শিক্ষার্থী নিজের অভিযোগে উত্তরটা দেখতে পাবেন");
