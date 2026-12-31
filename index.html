@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2415-homeworkpush" />
+<meta name="app-version" content="20261231-2445-teacherprofile" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -3037,11 +3037,21 @@ function registerTeacherUid(){
   /* Preserve any class-teacher claim already on this record — a
      plain {phone, at} set() on every login would wipe claimedClass
      (ক্লাস টিচার, 31 Dec). */
-  var _prev = (typeof ctClaims!=="undefined" && ctClaims && ctClaims[fbAuthUser.uid]) || {};
-  var payload={ phone: teacherPhone, at:new Date().toISOString() };
-  if(_prev.claimedClass){ payload.claimedClass=_prev.claimedClass; payload.claimedAt=_prev.claimedAt||""; payload.teacherName=_prev.teacherName||""; }
-  if(fbRoot && !restMode){ try{ fbRoot.child("teacherUids").child(fbAuthUser.uid).set(payload).catch(function(){}); }catch(e){} }
-  else if(restMode && fbDbUrl){ restPut("teacherUids/" + fbAuthUser.uid, payload).catch(function(){}); }
+  var _write = function(_prev){
+    _prev = _prev || {};
+    var payload={ phone: teacherPhone, at:new Date().toISOString() };
+    if(_prev.claimedClass){ payload.claimedClass=_prev.claimedClass; payload.claimedAt=_prev.claimedAt||""; payload.teacherName=_prev.teacherName||""; }
+    if(_prev.photo) payload.photo=_prev.photo;
+    if(fbRoot && !restMode){ try{ fbRoot.child("teacherUids").child(fbAuthUser.uid).set(payload).catch(function(){}); }catch(e){} }
+    else if(restMode && fbDbUrl){ restPut("teacherUids/" + fbAuthUser.uid, payload).catch(function(){}); }
+  };
+  var _known = (typeof ctClaims!=="undefined" && ctClaims && ctClaims[fbAuthUser.uid]) || null;
+  if(_known){ _write(_known); return; }
+  /* Claims not loaded yet: read own record first so the login write
+     can never wipe claimedClass/photo (31 Dec night). */
+  if(restMode && fbDbUrl){ restGet("teacherUids/" + fbAuthUser.uid).then(_write).catch(function(){ _write({}); }); return; }
+  if(fbRoot){ fbRoot.child("teacherUids").child(fbAuthUser.uid).once("value").then(function(snap){ _write(snap.val()||{}); }).catch(function(){ _write({}); }); return; }
+  _write({});
 }
 function teacherAuthSignIn(phone, pw){
   /* Teachers get a real Firebase Auth session (same derived-password
@@ -3482,7 +3492,7 @@ function syncTeacherProfiles(){
   (D.teachers||[]).forEach(function(t){
     var ph = normPhone(t.phone||"");
     if(!ph) return;
-    var prof = { phone:ph, teacherId:t.id, name:t.name||"শিক্ষক", classTaken:t.classTaken||"", classes:teacherClassesOf(t), subjects:teacherSubjectsOf(t), claimedClass:t.claimedClass||"" };
+    var prof = { phone:ph, teacherId:t.id, name:t.name||"শিক্ষক", classTaken:t.classTaken||"", classes:teacherClassesOf(t), subjects:teacherSubjectsOf(t), claimedClass:t.claimedClass||"", photo:t.photo||"" };
     var sig = ""; try{ sig = stableSig(prof); }catch(e){}
     if(teacherProfileSigs[ph]===sig) return; teacherProfileSigs[ph] = sig;
     if(restMode && fbDbUrl){ restPut("teacherProfiles/"+ph, prof).catch(function(){}); }
@@ -3743,7 +3753,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 26, versionName: "1.0.25", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 27, versionName: "1.0.26", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -7551,7 +7561,7 @@ function homeHtml(s){
   }
   html += photoStripHtml(s) + founderHtml(s);
   if(isTeacher()){
-    html += '<div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:2px solid var(--accent);margin-bottom:12px"><div style="flex:1;min-width:160px"><b>শিক্ষক হিসেবে লগইন করা আছে</b><div class="dim small">'+esc(ui.teacherName||"শিক্ষক")+' • ফোন: '+esc(teacherPhone)+'</div></div><button type="button" class="btn ghost small" data-act="teacher-logout">লগআউট</button></div>';
+    html += teacherProfileCardHtml();
     html += ctClaimCardHtml();
   }
   /* Adsterra banner ad (320x50, Placement ID 32366657, adult ads OFF): it
@@ -8637,7 +8647,7 @@ function ctWinners(claims, resets){
     if(reset && at <= String(reset)) return; /* admin cancelled this claim */
     var cur = win[c.claimedClass];
     if(!cur || at < cur.claimedAt)
-      win[c.claimedClass] = { phone:ph, claimedClass:c.claimedClass, claimedAt:at, teacherName:c.teacherName || "", uid:uid };
+      win[c.claimedClass] = { phone:ph, claimedClass:c.claimedClass, claimedAt:at, teacherName:c.teacherName || "", uid:uid, photo:c.photo || "" };
   });
   return win;
 }
@@ -8654,9 +8664,9 @@ function ctTeacherOfClass(cls){
   var win = ctWinners(ctClaims, ctResetMap());
   if(win[cls]) return win[cls];
   var t = (D.teachers || []).filter(function(x){ return x.claimedClass === cls; })[0];
-  if(t) return { phone:normPhone(t.phone || ""), teacherName:t.name || "", claimedClass:cls };
+  if(t) return { phone:normPhone(t.phone || ""), teacherName:t.name || "", claimedClass:cls, photo:t.photo || "" };
   var prof = ctProfileByClass[cls];
-  if(prof) return { phone:normPhone(prof.phone || ""), teacherName:prof.name || "", claimedClass:cls };
+  if(prof) return { phone:normPhone(prof.phone || ""), teacherName:prof.name || "", claimedClass:cls, photo:prof.photo || "" };
   return null;
 }
 function fetchClassTeacherClaims(force){
@@ -8688,6 +8698,15 @@ function ctAdminMirror(){
     Object.keys(win).forEach(function(cls){ if(win[cls].phone === normPhone(t.phone || "")) want = cls; });
     if((t.claimedClass || "") !== want){ t.claimedClass = want; changed = true; }
   });
+  /* Teacher-set profile photo (teacherUids/<uid>.photo, the only
+     node a teacher may write) -> public teacher record, so the
+     admin/student teacher lists show it (31 Dec night). */
+  Object.keys(ctClaims || {}).forEach(function(uid){
+    var c = ctClaims[uid];
+    if(!c || !c.photo || !c.phone) return;
+    var t = (D.teachers || []).filter(function(x){ return normPhone(x.phone || "") === normPhone(c.phone); })[0];
+    if(t && t.photo !== c.photo){ t.photo = c.photo; changed = true; }
+  });
   if(changed){ persistLocal(); save(); }
 }
 function ctClaimClass(cls){
@@ -8704,6 +8723,7 @@ function ctClaimClass(cls){
   var prev = (ctClaims && ctClaims[fbAuthUser.uid]) || {};
   var payload = { phone:teacherPhone, at:prev.at || new Date().toISOString(),
     claimedClass:cls, claimedAt:new Date().toISOString(), teacherName:ui.teacherName || "শিক্ষক" };
+  if(prev.photo) payload.photo = prev.photo;
   var done = function(ok){
     if(ok){
       if(!ctClaims) ctClaims = {};
@@ -8715,6 +8735,64 @@ function ctClaimClass(cls){
   if(restMode && fbDbUrl){ confirmWrite(restPut("teacherUids/" + fbAuthUser.uid, payload)).then(done); return; }
   if(fbRoot){ confirmWrite(fbRoot.child("teacherUids").child(fbAuthUser.uid).set(payload)).then(done); return; }
   toast("সার্ভারে যুক্ত হওয়া যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন");
+}
+/* ---- teacher own profile (31 Dec night) ----
+   Photo + name + class-teacher status card. The photo is stored on
+   teacherUids/<uid> (the only node a teacher may write under the
+   rules); the admin app mirrors it into the public teacher record
+   + teacherProfiles (ctAdminMirror), which is how admin/student
+   lists show it. Camera/gallery reuse the shared photo path
+   (kind "teacherprofile" -> applyPickedPhotoUrl). */
+function teacherOwnPhoto(){
+  var t = (D.teachers || []).filter(function(x){ return x.id === ui.teacherId; })[0]
+    || (D.teachers || []).filter(function(x){ return normPhone(x.phone || "") === normPhone(teacherPhone); })[0];
+  if(t && safeImg(t.photo)) return t.photo;
+  var mine = (ctClaims && fbAuthUser && ctClaims[fbAuthUser.uid]) || null;
+  if(mine && safeImg(mine.photo)) return mine.photo;
+  try{ var c = localStorage.getItem("school-teacher-photo-" + normPhone(teacherPhone)); if(safeImg(c)) return c; }catch(e){}
+  return "";
+}
+function saveTeacherOwnPhoto(url){
+  try{ localStorage.setItem("school-teacher-photo-" + normPhone(teacherPhone), url); }catch(e){}
+  var t = (D.teachers || []).filter(function(x){ return normPhone(x.phone || "") === normPhone(teacherPhone); })[0];
+  if(t) t.photo = url;
+  render();
+  if(!fbAuthUser || !fbAuthUser.uid){ toast("ছবি এই ফোনে রাখা হয়েছে — সার্ভারে পাঠাতে আবার শিক্ষক লগইন করুন"); return; }
+  var write = function(prev){
+    prev = prev || {};
+    var payload = { phone:teacherPhone, at:prev.at || new Date().toISOString(), photo:url };
+    if(prev.claimedClass){ payload.claimedClass=prev.claimedClass; payload.claimedAt=prev.claimedAt||""; payload.teacherName=prev.teacherName||ui.teacherName||""; }
+    var done = function(ok){
+      if(ok){ if(!ctClaims) ctClaims = {}; ctClaims[fbAuthUser.uid] = payload; toast("আপনার প্রোফাইল ছবি সংরক্ষণ হয়েছে"); render(); }
+      else toast("ছবি এই ফোনে রাখা হয়েছে — ইন্টারনেট এলে আবার চেষ্টা করুন");
+    };
+    if(restMode && fbDbUrl){ confirmWrite(restPut("teacherUids/" + fbAuthUser.uid, payload)).then(done); return; }
+    if(fbRoot){ confirmWrite(fbRoot.child("teacherUids").child(fbAuthUser.uid).set(payload)).then(done); return; }
+    done(false);
+  };
+  var known = (ctClaims && ctClaims[fbAuthUser.uid]) || null;
+  if(known){ write(known); return; }
+  if(restMode && fbDbUrl){ restGet("teacherUids/" + fbAuthUser.uid).then(write).catch(function(){ write({}); }); return; }
+  if(fbRoot){ fbRoot.child("teacherUids").child(fbAuthUser.uid).once("value").then(function(snap){ write(snap.val()||{}); }).catch(function(){ write({}); }); return; }
+  write({});
+}
+function teacherProfileCardHtml(){
+  if(!isTeacher() || isAdmin()) return "";
+  var photo = teacherOwnPhoto();
+  var mine = ctMyClass();
+  return '<section class="card" style="border:2px solid var(--accent);margin-bottom:12px">'
+    + '<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">'
+    + (safeImg(photo) ? '<img src="' + safeImg(photo) + '" alt="" style="width:76px;height:76px;border-radius:999px;object-fit:cover" />'
+                      : '<span class="avatar-fallback" style="width:76px;height:76px;border-radius:999px">' + icon("users") + '</span>')
+    + '<div style="flex:1;min-width:160px"><b style="font-size:19px">' + esc(ui.teacherName || "শিক্ষক") + '</b>'
+    + '<div class="dim small">ফোন: ' + esc(teacherPhone) + '</div>'
+    + (mine ? '<div style="margin-top:4px"><b>👨‍🏫 ' + esc(mine) + ' শ্রেণির ক্লাস টিচার</b></div>'
+            : '<div class="dim" style="margin-top:4px">এখনো ক্লাস টিচার হননি</div>')
+    + '</div></div>'
+    + '<div class="row-btns" style="margin-top:12px">'
+    + '<button type="button" class="btn ghost small" style="margin:0" data-photo-camera="teacherprofile">📷 ক্যামেরায় ছবি তুলুন</button>'
+    + '<button type="button" class="btn ghost small" style="margin:0" data-act="photo-pick" data-kind="teacherprofile">🖼️ গ্যালারি থেকে ছবি দিন</button>'
+    + '<button type="button" class="btn ghost small" style="margin:0" data-act="teacher-logout">লগআউট</button></div></section>';
 }
 function ctClaimCardHtml(){
   if(!isTeacher() || isAdmin()) return "";
@@ -8851,14 +8929,16 @@ function ctFetchTeacherProfiles(){
 function classTeacherTabHtml(){
   var html = '<h2 class="sec-title">' + icon("users") + ' ক্লাস টিচার</h2>';
   if(isTeacher() && !isAdmin()){
-    html += ctClaimCardHtml() + ctTeacherStudentsHtml();
+    html += teacherProfileCardHtml() + ctClaimCardHtml() + ctTeacherStudentsHtml();
     return html;
   }
   if(isAdmin()){
     html += '<p class="dim small">ক্লাস টিচারদের তালিকা <b>শিক্ষক</b> ট্যাবে দেখা যাবে। শিক্ষক নিজে ক্লাস বেছে নিলেই তিনি সেই ক্লাসের ক্লাস টিচার হবেন।</p>';
     var rows = (D.teachers || []).filter(function(t){ return t.claimedClass; });
     html += rows.length ? rows.map(function(t){
-      return '<div class="person" style="cursor:default"><span><b>' + esc(t.name) + '</b><small>👨‍🏫 ' + esc(t.claimedClass) + ' শ্রেণির ক্লাস টিচার</small></span></div>';
+      return '<div class="person" style="cursor:default">'
+        + (safeImg(t.photo) ? '<img src="' + safeImg(t.photo) + '" alt="" />' : '<span class="avatar-fallback">' + icon("users") + '</span>')
+        + '<span><b>' + esc(t.name) + '</b><small>👨‍🏫 ' + esc(t.claimedClass) + ' শ্রেণির ক্লাস টিচার</small></span></div>';
     }).join("") : '<div class="card empty">এখনো কোনো শিক্ষক ক্লাস নেননি।</div>';
     return html;
   }
@@ -8877,8 +8957,10 @@ function classTeacherTabHtml(){
   }
   ctFetchTeacherProfiles();
   var ct = ctTeacherOfClass(kid.className);
-  html += '<section class="card"><h2 class="sec-title" style="font-size:16px">👨‍🏫 আপনার ক্লাস টিচার: '
-    + esc(ct && ct.teacherName ? ct.teacherName : "এখনো ঠিক হয়নি") + '</h2>'
+  html += '<section class="card"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">'
+    + (ct && safeImg(ct.photo) ? '<img src="' + safeImg(ct.photo) + '" alt="" style="width:64px;height:64px;border-radius:999px;object-fit:cover" />' : "")
+    + '<h2 class="sec-title" style="font-size:16px;margin:0">👨‍🏫 আপনার ক্লাস টিচার: '
+    + esc(ct && ct.teacherName ? ct.teacherName : "এখনো ঠিক হয়নি") + '</h2></div>'
     + '<p class="dim small" style="margin-top:0">' + esc(kid.className) + ' শ্রেণী • ' + esc(kid.name)
     + (ct ? ' — ক্লাস টিচারের বার্তা শুধু আপনিই দেখতে পাবেন, উত্তরও দিতে পারবেন।' : ' — এই ক্লাসের ক্লাস টিচার ঠিক হলেই এখানে বার্তা আসবে।') + '</p>';
   if(ct){
@@ -8962,7 +9044,7 @@ function homeworkPhotosHtml(){
           + '<button type="button" class="mini-btn danger" data-act="homework-photo-remove" data-idx="'+esc(i)+'\" aria-label="ছবি সরান" style="position:absolute;top:-6px;right:-6px;padding:2px 6px">✕</button></span>';
       }).join("") + '</div>';
   if(photos.length < HOMEWORK_PHOTOS_MAX){
-    h += '<div class="row-btns"><button type="button" class="btn ghost small" style="margin:0" data-photo-camera="homework">📷 ছবি যোগ করুন</button>'
+    h += '<div class="row-btns"><button type="button" class="btn ghost small" style="margin:0" data-photo-camera="homework">📷 ক্যামেরায় ছবি তুলুন</button>'
       + '<button type="button" class="btn ghost small" style="margin:0" data-act="photo-pick" data-kind="homework">🖼️ গ্যালারি থেকে</button></div>';
   } else {
     h += '<p class="dim small" style="margin:0">সর্বোচ্চ '+bnNum(HOMEWORK_PHOTOS_MAX)+'টি ছবি যোগ করা হয়েছে।</p>';
@@ -13552,6 +13634,7 @@ function ensurePhotoAttachInput(){
    The result handler is the only photo-receiving code proven to work
    end to end in this app on this phone. */
 function handlePhotoAttachFile(file){
+  if(!file || !file.size){ toast("ছবি পাওয়া যায়নি — আবার চেষ্টা করুন, অথবা গ্যালারি থেকে বেছে নিন"); return; }
   var name=String(file.name||"").toLowerCase();
   if(/\.heic$|\.heif$/.test(name) || file.type==="image/heic" || file.type==="image/heif"){ toast("এই ছবির ফরম্যাট (HEIC) সমর্থিত নয় — JPG বা PNG ছবি বেছে নিন"); return; }
   /* The input now accepts PDFs too (same accept as the result attach),
@@ -13598,6 +13681,7 @@ function applyPickedPhotoUrl(kind, url){
     persistMyProfile({photo:url}, function(ok){ toast(ok ? "আপনার প্রোফাইল ছবি সংরক্ষণ হয়েছে" : "ছবি এই ফোনে সংরক্ষণ হয়েছে — ইন্টারনেট এলে আবার চেষ্টা করুন"); });
     return;
   }
+  if(kind==="teacherprofile"){ saveTeacherOwnPhoto(url); return; }
   if(kind==="student") ui.pendingStudentPhoto=url;
   else if(kind==="teacher") ui.pendingTeacherPhoto=url;
   else if(kind==="founder") ui.pendingFounderPhoto=url;
@@ -13655,6 +13739,7 @@ function revertPhotoPreview(kind){
   if(img){ var sp=document.createElement("span"); sp.className="avatar-fallback"; sp.style.cssText="width:64px;height:64px;border-radius:12px"; sp.innerHTML=icon("users"); img.replaceWith(sp); }
 }
 function handlePhotoFile(file){
+  if(!file || !file.size){ toast("ছবি পাওয়া যায়নি — আবার চেষ্টা করুন, অথবা গ্যালারি থেকে বেছে নিন"); return; }
   var kind=pendingPhotoKind||"student";
   var name=String(file.name||"").toLowerCase();
   if(/\.heic$|\.heif$/.test(name) || file.type==="image/heic" || file.type==="image/heif"){ toast("এই ছবির ফরম্যাট (HEIC) সমর্থিত নয় — JPG বা PNG ছবি বেছে নিন"); return; }
