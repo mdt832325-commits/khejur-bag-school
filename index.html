@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2245-msgtabfix" />
+<meta name="app-version" content="20261231-2300-msgaudit" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1708,7 +1708,15 @@ function mergePrivate(priv){
   if(priv.complaints) D.complaints = complaintsToArray(priv.complaints);
   if(priv.deletionRequests!==undefined && priv.deletionRequests!==null) D.deletionRequests = complaintsToArray(priv.deletionRequests);
   if(priv.teacherMessages!==undefined && priv.teacherMessages!==null) D.teacherMessages = teacherMessagesToArray(priv.teacherMessages);
-  if(priv.guardianMessages!==undefined && priv.guardianMessages!==null) D.guardianMessages = priv.guardianMessages;
+  if(priv.guardianMessages!==undefined && priv.guardianMessages!==null){
+    /* MERGE, never replace: the private listener echoes on every
+       server change; wholesale replace dropped a just-sent local
+       message whose child PUT had not landed yet, and the next
+       whole-node save() then wiped it from the server too — বার্তা
+       যায় না both directions (31 Dec audit). */
+    var _baseGm = (lastKnownPrivate && lastKnownPrivate.guardianMessages) || null;
+    D.guardianMessages = mergeGuardianMessages(D.guardianMessages, priv.guardianMessages, _baseGm);
+  }
   if(priv.calls!==undefined && priv.calls!==null) D.calls = priv.calls;
   if(priv.teacherAttendance!==undefined && priv.teacherAttendance!==null) D.teacherAttendance = priv.teacherAttendance;
   if(priv.teacherLeaves!==undefined && priv.teacherLeaves!==null) D.teacherLeaves = teacherLeavesToArray(priv.teacherLeaves);
@@ -1846,7 +1854,11 @@ function mergeGuardianMessages(localMap, freshMap, baseMap){
     Object.keys(fb).forEach(function(id){
       if(_tomb.indexOf(String(id))>=0) return; /* admin deleted it — never resurrect */
       if(lb[id]!==undefined) return;
-      if(bb && bb[id]!==undefined) return;
+      /* Local absence is NOT a deletion for messages: explicit
+         deletes carry a tombstone. The old baseline check treated
+         a student message missing from a stale admin local copy as
+         "deleted here" and dropped it — then save() wiped it from
+         the server (31 Dec audit, harness-proven). */
       bucket[id]=cloneJson(fb[id]);
     });
     if(Object.keys(bucket).length) out[ph]=bucket;
@@ -1988,22 +2000,45 @@ function runSave(){
     persistLocal();
     var pubPayload = publicData(D);
     try{ lastPubSig = stableSig(pubPayload); }catch(e){}
-    var writes = [], privPayload = null;
-    if(restMode && fbDbUrl){
-      writes.push(confirmWrite(restPut("public", pubPayload)));
-      if(privLoaded && isAdmin()){ privPayload = privateData(D); writes.push(confirmWrite(restPut("private", privPayload))); }
-    } else if(fbPub){
-      writes.push(confirmWrite(fbPub.set(pubPayload)));
-      if(fbPriv && privLoaded && isAdmin()){ privPayload = privateData(D); writes.push(confirmWrite(fbPriv.set(privPayload))); }
-    } else {
-      /* No server connection object: only a deliberate local mode
-         (Firebase disconnected in settings) may call the local write
-         a save. Otherwise nothing reached the server — say so. */
+    var privPayload = null;
+    if(!(restMode && fbDbUrl) && !fbPub){
       var fbOff=false; try{ fbOff = localStorage.getItem(FB_OFF_KEY)==="1"; }catch(e){}
       finish(fbOff ? persistLocal() : false);
       return;
     }
-    Promise.all(writes).then(function(results){
+    if(privLoaded && isAdmin()) privPayload = privateData(D);
+    /* Writes are created LAZILY after the guardianMessages guard:
+       creating fbPriv.set() immediately fired a stale whole-node
+       write that wiped just-landed student messages (31 Dec audit). */
+    var doWrites = function(withPrivate){
+      var writes = [];
+      if(restMode && fbDbUrl){
+        writes.push(confirmWrite(restPut("public", pubPayload)));
+        if(withPrivate && privPayload) writes.push(confirmWrite(restPut("private", privPayload)));
+      } else {
+        writes.push(confirmWrite(fbPub.set(pubPayload)));
+        if(withPrivate && privPayload && fbPriv) writes.push(confirmWrite(fbPriv.set(privPayload)));
+      }
+      return Promise.all(writes);
+    };
+    var gmGuard = Promise.resolve(true);
+    if(privPayload && fbDbUrl){
+      gmGuard = new Promise(function(res){
+        refreshAuthTokenSoft(function(){
+          fetch(fbDbUrl + "/schoolApp/v1/private/guardianMessages.json" + authQuery(), { cache:"no-store" })
+            .then(function(r){ if(!r.ok) throw new Error("http "+r.status); return r.json(); })
+            .then(function(freshGm){
+              try{
+                D.guardianMessages = mergeGuardianMessages(D.guardianMessages, freshGm||{}, (lastKnownPrivate&&lastKnownPrivate.guardianMessages)||null);
+                privPayload = privateData(D);
+              }catch(e){}
+              res(true);
+            })
+            .catch(function(){ privPayload = null; res(false); });
+        });
+      });
+    }
+    gmGuard.then(function(withPrivate){ return doWrites(withPrivate); }).then(function(results){
       var ok = results.every(Boolean);
       if(ok){
         lastKnownPublic = cloneJson(pubPayload);
@@ -2324,7 +2359,7 @@ function startPrivateListening(){
   privListening = true;
   fbPriv.on("value", function(snap){
     mergePrivate(snap.val());
-    if(ui.tab==="admin" || ui.tab==="complaints" || ui.tab==="teachermsg") renderFromSync();
+    if(ui.tab==="admin" || ui.tab==="complaints" || ui.tab==="teachermsg" || ui.tab==="guardianmsg") renderFromSync();
   });
 }
 
@@ -3499,7 +3534,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 22, versionName: "1.0.21", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 23, versionName: "1.0.22", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -4244,7 +4279,14 @@ function fetchGuardianMessages(done, force){
     .then(function(val){
       guardianMsgLoading = false; guardianMsgLoaded = true; guardianMsgError = false;
       if(!D.guardianMessages || typeof D.guardianMessages !== "object") D.guardianMessages = {};
-      if(val) D.guardianMessages[ph] = val;
+      /* Merge by id, never replace the bucket: a poll landing before
+         the student's own just-sent PUT would erase their message
+         from the thread (31 Dec audit). Server copy wins per id. */
+      var _lb = (D.guardianMessages[ph] && typeof D.guardianMessages[ph]==="object") ? D.guardianMessages[ph] : {};
+      var _fb = (val && typeof val==="object") ? val : {};
+      var _tomb2 = gmDeletedIds();
+      Object.keys(_fb).forEach(function(id){ if(_tomb2.indexOf(String(id))<0) _lb[id] = _fb[id]; });
+      D.guardianMessages[ph] = _lb;
       persistLocal();
       if(done) done();
       /* renderFromSync (not render): the typing hold means a poll
@@ -4291,19 +4333,37 @@ function markGuardianMessagesRead(){
 }
 function pushGuardianMessageToPrivate(m){
   var payload = { id:m.id, studentId:m.studentId, studentName:m.studentName, className:m.className||"", roll:m.roll||"", guardianPhone:m.guardianPhone, text:m.text, sender:m.sender||"", createdAt:m.createdAt, read:!!m.read };
-  /* Live chat (v1.0.16): new messages always carry a direction.
-     Old messages have none — leave them direction-less on re-PUT
-     (missing direction already means "admin"); never rewrite them. */
   if(m.direction) payload.direction = m.direction;
   if(m.callMissed) payload.callMissed = true;
-  if(fbPriv && !restMode){
-    try{ return confirmWrite(fbPriv.child("guardianMessages").child(m.guardianPhone).child(m.id).set(payload)); }catch(e){}
+  function restPutMsg(){
+    var base = fcmDbBase();
+    if(!base) return Promise.resolve(false);
+    return new Promise(function(res){
+      refreshAuthTokenSoft(function(){
+        var url = base + "/schoolApp/v1/private/guardianMessages/" + m.guardianPhone + "/" + m.id + ".json";
+        var attempt = function(retry){
+          fetch(url + authQuery(), { method:"PUT", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(payload) })
+            .then(function(r){
+              if((r.status===401 || r.status===403) && !retry && fbAuthUser){
+                refreshAuthToken(function(){ attempt(true); }); return;
+              }
+              res(!!r.ok);
+            }, function(){ res(false); });
+        };
+        attempt(false);
+      });
+    });
   }
-  var base = fcmDbBase();
-  if(base){ return confirmFetch(fetch(base + "/schoolApp/v1/private/guardianMessages/" + m.guardianPhone + "/" + m.id + ".json" + authQuery(), {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
-    })); }
-  return Promise.resolve(isLocalOnlyMode() && persistLocal());
+  if(fbPriv && !restMode){
+    /* SDK first; on denial/failure fall back to REST with a fresh
+       token — a silent SDK denial used to lose the message while
+       the local copy looked sent (31 Dec audit). */
+    try{
+      return confirmWrite(fbPriv.child("guardianMessages").child(m.guardianPhone).child(m.id).set(payload))
+        .then(function(ok){ return ok ? true : restPutMsg(); });
+    }catch(e){}
+  }
+  return restPutMsg().then(function(ok){ return ok || (isLocalOnlyMode() && persistLocal()); });
 }
 /* Admin বার্তা must land in EVERY linked number's bucket: rules v3
    lets a student read ONLY guardianMessages/<loginPhone>, so a copy
@@ -4315,6 +4375,24 @@ function pushGuardianMessageToPrivate(m){
 function adminMessagePhones(st, extra){
   var phones = [];
   try{ if(st) phones = phones.concat(studentGuardianPhones(st)); }catch(e){}
+  /* Also every phone that already has a thread about this student,
+     and guardian accounts matching name+class+roll: an unlinked
+     student logs in with a number NOT on the record, and admin
+     বার্তা written only to record numbers never reached them
+     (31 Dec audit — Anas unlinked). */
+  try{
+    if(st){
+      Object.keys(D.guardianMessages||{}).forEach(function(ph){
+        var b = D.guardianMessages[ph]||{};
+        Object.keys(b).forEach(function(id){ if(b[id] && String(b[id].studentId||"")===String(st.id||"") && st.id) phones.push(ph); });
+      });
+      (D.guardians||[]).forEach(function(g){
+        if(g && g.phone && String(g.name||"").trim()===String(st.name||"").trim()
+           && String(g.className||"")===String(st.className||"")
+           && String(g.roll||"")===String(st.roll||"")) phones.push(normPhone(g.phone));
+      });
+    }
+  }catch(e){}
   (Array.isArray(extra)?extra:[extra]).forEach(function(x){ var n=normPhone(x||""); if(n) phones.push(n); });
   var seen={}, out=[];
   phones.forEach(function(n){ if(n && !seen[n]){ seen[n]=true; out.push(n); } });
@@ -12456,6 +12534,7 @@ document.addEventListener("click", function(e){
        send it through the same guardian-chat submit — the bot check
        runs first there, so a matched question is answered on this
        phone only and never reaches the admin. */
+    ui._helpBotChip = true;
     var hbq = el.getAttribute("data-q")||"";
     var hbf = document.querySelector('form[data-form="guardian-chat"] textarea[name="text"]');
     if(hbf && hbq){
@@ -13563,13 +13642,20 @@ document.addEventListener("submit", function(e){
     /* Writing "অ্যাডমিন" anywhere means "send this to the admin" —
        the bot must never swallow it (students read a bot answer as
        "বার্তা কাজ করে না" because the admin never saw it). */
-    var botAns = ctext.indexOf("অ্যাডমিন") >= 0 ? "" : helpBotFindAnswer(ctext);
-    if(botAns){
-      helpBotAddLocal(ctext, botAns + "\n\nঅ্যাডমিনকে সরাসরি পাঠাতে চাইলে লেখার মধ্যে 'অ্যাডমিন' শব্দটা লিখে আবার পাঠান — তাহলে বার্তাটা অ্যাডমিনের কাছেই যাবে।");
+    /* Help bot NEVER swallows a typed message (31 Dec audit: any
+       text containing ফি/রেজাল্ট/নোটিশ etc. never reached the admin
+       — "বার্তা যায় না"). Typed messages always go to the admin;
+       a matched bot answer is shown instantly as an extra. Only
+       the quick-question CHIPS are bot-only (ui._helpBotChip). */
+    var botAns = helpBotFindAnswer(ctext);
+    if(botAns && ui._helpBotChip){
+      ui._helpBotChip = false;
+      helpBotAddLocal(ctext, botAns);
       render();
-      toast("সাহায্য বট উত্তর দিয়েছে — অ্যাডমিনকে পাঠাতে 'অ্যাডমিন' লিখে আবার পাঠান");
+      toast("সাহায্য বট উত্তর দিয়েছে");
       return;
     }
+    ui._helpBotChip = false;
     var cph = normPhone(guardianPhone);
     if(!cph){ toast("শিক্ষার্থী হিসেবে লগইন করুন"); return; }
     var cst = null;
@@ -13590,6 +13676,7 @@ document.addEventListener("submit", function(e){
     if(!D.guardianMessages || typeof D.guardianMessages !== "object") D.guardianMessages = {};
     if(!D.guardianMessages[cph] || typeof D.guardianMessages[cph] !== "object") D.guardianMessages[cph] = {};
     D.guardianMessages[cph][cm.id] = cm;
+    if(botAns) helpBotAddLocal("", botAns);
     persistLocal(); render();
     toastAfter(pushGuardianMessageToPrivate(cm), "বার্তা পাঠানো হয়েছে — অ্যাডমিন উত্তর দিলে এখানেই দেখতে পাবেন");
     notifyAdminPush("💬 নতুন বার্তা", (cst.name||"শিক্ষার্থী")+" বার্তা পাঠিয়েছে — অ্যাপ খুলে উত্তর দিন");
