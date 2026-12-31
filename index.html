@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2330-nativepush" />
+<meta name="app-version" content="20261231-2345-msgname" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -4713,6 +4713,44 @@ function gmThreadMessages(ph){
     .filter(function(x){ return normPhone(x.guardianPhone||"") === normPhone(ph||""); })
     .slice().sort(function(a,b){ return String(a.createdAt||"").localeCompare(String(b.createdAt||"")); });
 }
+/* Display identity for a conversation (31 Dec): messages sent
+   before the student was linked carry the placeholder name
+   "নতুন শিক্ষার্থী" forever, so the admin list/thread must resolve
+   the real name at display time — stored real name on any message
+   in the thread, then the guardian account profile for the login
+   phone, then a student record linked to that phone, then a
+   unique name/class(/roll) match. Existing threads heal with no
+   new message needed. */
+function gmRealName(n){
+  n = String(n||"").trim();
+  return (n && n!=="নতুন শিক্ষার্থী" && n!=="শিক্ষার্থী") ? n : "";
+}
+function gmResolveIdentity(ph, msgs){
+  ph = normPhone(ph||"");
+  msgs = msgs || gmThreadMessages(ph);
+  var name = "", className = "", student = null, i, m;
+  for(i=msgs.length-1;i>=0;i--){ m=msgs[i]; if(!name) name=gmRealName(m.studentName); if(!className) className=String(m.className||"").trim(); if(m.studentId){ student=findStudent(m.studentId)||student; } if(name&&className&&student) break; }
+  var g = ph ? guardianByPhone(ph) : null;
+  if(!name && g) name = gmRealName(g.profileName);
+  if(!className && g) className = String(g.profileClass||"").trim();
+  if(!student && ph){
+    var byPhone=(D.students||[]).filter(function(st){ return studentHasGuardianPhone(st, ph); });
+    if(byPhone.length===1) student=byPhone[0];
+    else if(byPhone.length>1 && name){ student=byPhone.filter(function(st){ return normalizeStudentName(st.name)===normalizeStudentName(name); })[0]||byPhone[0]; }
+  }
+  if(!student && name){
+    var roll = g ? g.profileRoll : "";
+    if(!roll){ for(i=msgs.length-1;i>=0;i--){ if(msgs[i].roll){ roll=msgs[i].roll; break; } } }
+    var cand = className ? findStudentsByNameClassRoll(name, className, roll||"") : [];
+    if(cand.length===1) student=cand[0];
+    if(!student && className){
+      cand=(D.students||[]).filter(function(st){ return normalizeStudentName(st.name)===normalizeStudentName(name) && String(st.className||"").trim()===className; });
+      if(cand.length===1) student=cand[0];
+    }
+  }
+  if(student){ if(!name) name=gmRealName(student.name); if(!className) className=String(student.className||"").trim(); }
+  return { name:name||"নতুন শিক্ষার্থী", className:className, student:student };
+}
 /* Number chips on the per-guardian message form: shown only when the
    picked student has 2+ numbers. Default = first (main) number. */
 function gmPhoneChipsHtml(){
@@ -4734,12 +4772,12 @@ function adminGuardianMessagesHtml(){
     var thread = gmThreadMessages(tph);
     var head = thread.length ? thread[thread.length-1] : null;
     markGuardianChatRead(tph);
-    var tst = null;
-    if(head && head.studentId){ var mm = (D.students||[]).filter(function(s){ return s.id===head.studentId; }); tst = mm[0] || null; }
+    var ident = gmResolveIdentity(tph, thread);
+    var tst = ident.student;
     var th = '<section class="card"><div class="row-btns" style="margin-bottom:10px"><button type="button" class="btn ghost" data-act="gm-close-thread">← সব কথোপকথন</button></div>'
       + guardianContactRowHtml({student: tst, phone: tph, inThread: true})
-      + '<h2 class="sec-title" style="margin-top:0">'+icon("chat")+' '+(head ? esc(head.studentName||"শিক্ষার্থী") : "শিক্ষার্থী")
-      + (head && head.className ? ' &nbsp;<span class="pill gold">শ্রেণী: '+esc(head.className)+'</span>' : "")
+      + '<h2 class="sec-title" style="margin-top:0">'+icon("chat")+' '+esc(ident.name)
+      + (ident.className ? ' &nbsp;<span class="pill gold">শ্রেণী: '+esc(ident.className)+'</span>' : "")
       + ' &nbsp;<span class="pill">ফোন: '+esc(tph)+'</span></h2>';
     if(!thread.length){
       th += '<div class="card empty">এই শিক্ষার্থীর সঙ্গে এখনো কোনো বার্তা নেই।</div>';
@@ -4764,14 +4802,15 @@ function adminGuardianMessagesHtml(){
       var who = ownLast ? "" : "";
       var pcs = Array.from(lm.text||"");
       var prev = pcs.length > 60 ? pcs.slice(0, 60).join("") + "…" : (lm.text||"");
-      var cst2 = lm.studentId ? (D.students||[]).filter(function(x){ return String(x.id)===String(lm.studentId); })[0] : null;
+      var ident2 = gmResolveIdentity(c.phone);
+      var cst2 = ident2.student;
       var avatar = (cst2 && safeImg(cst2.photo))
         ? '<span class="wa-avatar"><img src="'+safeImg(cst2.photo)+'" alt="" /></span>'
-        : '<span class="wa-avatar">'+esc(String(lm.studentName||"শ").trim().charAt(0)||"শ")+'</span>';
+        : '<span class="wa-avatar">'+esc(String(ident2.name||"শ").trim().charAt(0)||"শ")+'</span>';
       return '<button type="button" class="wa-conv" data-act="gm-open-thread" data-phone="'+esc(c.phone)+'">'
         + avatar
         + '<span class="wa-conv-main"><span class="wa-conv-top">'
-        + '<span class="wa-conv-name">'+esc(lm.studentName||"শিক্ষার্থী")+(lm.className?' <span class="pill gold">'+esc(lm.className)+'</span>':"")+'</span>'
+        + '<span class="wa-conv-name">'+esc(ident2.name)+(ident2.className?' <span class="pill gold">'+esc(ident2.className)+'</span>':"")+'</span>'
         + '<span class="wa-conv-time'+(c.unread>0?' unread':'')+'">'+esc(waListTime(lm.createdAt))+'</span></span>'
         + '<span class="wa-conv-bottom"><span class="wa-conv-prev">'
         + (ownLast ? waTicksHtml(lm, true).replace('class="wa-tick','class="wa-tick') + ' ' : '')
@@ -4809,7 +4848,8 @@ function adminGuardianMessagesHtml(){
   html += '<h3 style="margin:4px 0 10px">পাঠানো সব বার্তা ('+bnNum(list.length)+')</h3>';
   if(!list.length) html += '<div class="wa-thread"><div class="wa-day">এখনো কোনো শিক্ষার্থীকে বার্তা পাঠানো হয়নি</div></div>';
   else html += '<div class="wa-thread">' + list.map(function(m){
-    return '<div class="wa-day">'+esc(m.studentName||"শিক্ষার্থী")+(m.className?" • "+esc(m.className):"")+'</div>'
+    var sIdent = gmResolveIdentity(m.guardianPhone);
+    return '<div class="wa-day">'+esc(sIdent.name)+(sIdent.className?" • "+esc(sIdent.className):"")+'</div>'
       + guardianChatBubbleHtml(m, true)
       + '<div style="align-self:flex-end"><button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="guardianmsg" data-id="'+esc(m.id)+'" data-label="এই বার্তাটি মুছে ফেলবেন?">মুছুন</button></div>';
   }).join("") + '</div>';
@@ -13693,6 +13733,7 @@ document.addEventListener("submit", function(e){
       cst = findStudent(lm0.studentId) || { id:lm0.studentId, name:lm0.studentName, className:lm0.className, roll:lm0.roll };
     }
     if(!cst){ var ckids = myChildren(); if(ckids.length) cst = ckids[0]; }
+    if(cst && !gmRealName(cst.name)) cst = null;
     if(!cst){
       /* New/pending account not linked to a student record yet:
          the বার্তা must still reach the admin (it used to dead-end
