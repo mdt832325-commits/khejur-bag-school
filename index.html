@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2500-section" />
+<meta name="app-version" content="20261231-2515-backupfix" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -3697,14 +3697,59 @@ function copyTextFallback(text, okMsg){
   try{
     var ta = document.createElement("textarea");
     ta.value = text; ta.setAttribute("readonly", "");
-    ta.style.position = "fixed"; ta.style.opacity = "0";
+    /* Visible-but-tiny, 16px font: an opacity:0 / off-screen textarea
+       is refused selection+copy by several Android WebViews, which is
+       why the (large) backup copy silently failed in the app. */
+    ta.style.position = "fixed"; ta.style.top = "0"; ta.style.left = "0";
+    ta.style.width = "2px"; ta.style.height = "2px"; ta.style.fontSize = "16px";
+    ta.style.opacity = "0.01";
     document.body.appendChild(ta); ta.focus(); ta.select();
+    try{ ta.setSelectionRange(0, text.length); }catch(e3){}
     var ok = false;
     try{ ok = document.execCommand("copy"); }catch(e2){}
     document.body.removeChild(ta);
     if(ok){ toast(okMsg); return true; }
   }catch(e){}
   return false;
+}
+
+/* ---- backup export (31 Dec night: copy + download both failed in
+   the app). Root causes: the download was a blob: URL, which the
+   APK's DownloadManager cannot fetch (it only toasts a refusal);
+   the copy relied on navigator.clipboard / execCommand inside the
+   WebView, which refuse very large text. Fix: native bridge first
+   (Android.saveTextFile -> Downloads folder, Android.shareTextFile
+   -> share sheet, Android.copyText -> ClipboardManager; APK
+   v1.0.27+), web fallbacks after, and a visible selectable box as
+   the last resort so the backup can always be taken out by hand.
+   The backup FORMAT is unchanged: JSON.stringify(D, null, 2),
+   same filename — old backups/restore stay compatible. */
+var backupBoxText = "";
+function backupFileName(){
+  return "khejur-bag-school-backup-" + new Date().toISOString().slice(0,10) + ".json";
+}
+function showBackupBox(text){
+  backupBoxText = text;
+  ui.showBackupBox = true;
+  render();
+  var ta = document.getElementById("backupBoxText");
+  if(ta){ try{ ta.focus(); ta.select(); ta.setSelectionRange(0, text.length); }catch(e){} }
+}
+function copyBackupText(btxt){
+  var okMsg = "ব্যাকআপ কপি হয়েছে — নোটসে পেস্ট করে রাখুন";
+  /* Native clipboard first (v1.0.27+): returns false for text too
+     large for Android's clipboard instead of failing silently. */
+  if(window.Android && typeof window.Android.copyText === "function"){
+    try{ if(window.Android.copyText(btxt)){ toast(okMsg); return; } }catch(e){}
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(btxt).then(function(){ toast(okMsg); }, function(){
+      if(!copyTextFallback(btxt, okMsg)){ showBackupBox(btxt); toast("কপি করা যায়নি — নিচের বাক্স থেকে সিলেক্ট করে কপি করুন, বা ডাউনলোড/শেয়ার বোতাম ব্যবহার করুন"); }
+    });
+  } else if(!copyTextFallback(btxt, okMsg)){
+    showBackupBox(btxt);
+    toast("কপি করা যায়নি — নিচের বাক্স থেকে সিলেক্ট করে কপি করুন, বা ডাউনলোড/শেয়ার বোতাম ব্যবহার করুন");
+  }
 }
 
 function guardianMessagesTabHtml(){
@@ -3763,7 +3808,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 27, versionName: "1.0.26", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 28, versionName: "1.0.27", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -7007,7 +7052,7 @@ var ui = {
   editNoticeId:null, editStudentId:null, editTeacherId:null,
   noticeTargetType:null, noticeTargetClass:"", noticeTargetSection:"", noticeTargetStudentId:"", noticeEditFor:null,
   pendingStudentPhoto:"", pendingTeacherPhoto:"", pendingFounderPhoto:"", pendingLogo:"",
-  confirmDelete:null, copied:false
+  confirmDelete:null, copied:false, showBackupBox:false
 };
 
 function isAdmin(){ return !!sessionPhone && D.admins.some(function(a){ return a.phone===sessionPhone && a.active!==false; }); }
@@ -12544,8 +12589,10 @@ function adminSettingsHtml(){
     + '<li><b>Firebase Auth + rules:</b> Play Store-এ পাবলিক করার আগে Firebase কনসোলে (১) Authentication → Sign-in method → Email/Password চালু করুন, (২) Realtime Database → Rules-এ firebase-rules.json-এর নিয়মগুলো বসান (প্রথমে Rules Playground-এ যাচাই করে নিন)। তারপর সার্ভার নিজেই লগইন যাচাই করবে।</li>'
     + '</ul></section>';
   html += '<section class="card"><h2 class="sec-title">'+icon("download")+' ব্যাকআপ (JSON এক্সপোর্ট)</h2>'
-    + '<p class="dim small">সব তথ্যের (নোটিশ, শিক্ষার্থী, শিক্ষক, হাজিরা, রেজাল্ট, ফি) একটা ব্যাকআপ ফাইল ডাউনলোড করে রাখুন — কিছু নষ্ট হলেও এটা দিয়ে ফিরিয়ে আনা যাবে। অ্যাপের ভেতর থেকে নিতে হলে <b>ব্যাকআপ কপি করুন</b> চাপ দিন — পুরো ব্যাকআপটা কপি হয়ে যাবে, নোটসে পেস্ট করে রাখুন। ব্যাকআপে ফোন নম্বরও থাকে, তাই এটা কারো সাথে শেয়ার করবেন না।</p>'
-    + '<div class="row-btns"><button type="button" class="btn gold" data-act="copy-backup">📋 ব্যাকআপ কপি করুন</button><button type="button" class="btn" data-act="export-backup">'+icon("download","sm")+' ব্যাকআপ ডাউনলোড করুন</button></div></section>';
+    + '<p class="dim small">সব তথ্যের (নোটিশ, শিক্ষার্থী, শিক্ষক, হাজিরা, রেজাল্ট, ফি) একটা ব্যাকআপ ফাইল রেখে দিন — কিছু নষ্ট হলেও এটা দিয়ে ফিরিয়ে আনা যাবে। <b>ব্যাকআপ ডাউনলোড করুন</b> চাপ দিলে ফাইলটা ফোনের Downloads ফোল্ডারে যাবে। <b>শেয়ার করুন</b> দিয়ে WhatsApp/Drive-এ পাঠিয়ে রাখতে পারবেন। ব্যাকআপে ফোন নম্বরও থাকে, তাই এটা অন্য কারো সাথে শেয়ার করবেন না।</p>'
+    + '<div class="row-btns"><button type="button" class="btn gold" data-act="export-backup">'+icon("download","sm")+' ব্যাকআপ ডাউনলোড করুন</button><button type="button" class="btn" data-act="share-backup">📤 ব্যাকআপ শেয়ার করুন</button><button type="button" class="btn" data-act="copy-backup">📋 ব্যাকআপ কপি করুন</button></div>'
+    + (ui.showBackupBox ? '<p class="dim small" style="margin:10px 0 6px">নিচের বাক্সে পুরো ব্যাকআপটা আছে — বাক্সে চাপ ধরে <b>Select all → Copy</b> করে নোটসে পেস্ট করে রাখুন।</p><textarea id="backupBoxText" readonly style="width:100%;min-height:160px;font-size:12px" aria-label="ব্যাকআপ লেখা">'+esc(backupBoxText)+'</textarea>' : "")
+    + '</section>';
   html += '<section class="card"><h2 class="sec-title">'+icon("refresh")+' লাইভ সিঙ্ক — Firebase সেটআপ</h2>'
     + '<div class="status-line" id="syncStatusSettings" data-sync-status style="justify-content:flex-start;margin-bottom:10px">'+statusHtml()+"</div>"
     + '<p class="small" style="margin-top:0">একই লিংকে সব ফোনে একই তথ্য দেখাতে ফ্রি <b>Firebase Realtime Database</b> ব্যবহার করা হয়। একবার সেটআপ করলেই অ্যাডমিনের প্রতিটি আপডেট সাথে সাথে সব শিক্ষার্থীর ফোনে পৌঁছে যাবে।</p>'
@@ -13543,30 +13590,62 @@ document.addEventListener("click", function(e){
   else if(act==="entry-privacy"){ ui.entryMode="privacy"; render(); window.scrollTo(0,0); }
   else if(act==="copy-backup"){
     if(!isAdmin()){ toast("ব্যাকআপ শুধু অ্যাডমিন নিতে পারেন"); return; }
-    /* Backup copy (Admin settings): Clipboard API first, textarea
-       fallback for WebViews without it — same pattern as the share-link
-       copy. The installed APK must never be forced through a blob:
-       download (its DownloadManager cannot fetch blob: URLs), so the
-       copy button is the safe way to take a backup out of the app —
-       and it works without a new APK. */
-    var btxt = JSON.stringify(D, null, 2);
-    if(navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(btxt).then(function(){ toast("ব্যাকআপ কপি হয়েছে — নোটসে পেস্ট করে রাখুন"); }, function(){ if(!copyTextFallback(btxt, "ব্যাকআপ কপি হয়েছে — নোটসে পেস্ট করে রাখুন")) toast("কপি করা যায়নি — আবার চেষ্টা করুন"); });
-    } else if(!copyTextFallback(btxt, "ব্যাকআপ কপি হয়েছে — নোটসে পেস্ট করে রাখুন")){
-      toast("কপি করা যায়নি — আবার চেষ্টা করুন");
-    }
+    copyBackupText(JSON.stringify(D, null, 2));
   }
   else if(act==="export-backup"){
     if(!isAdmin()){ toast("ব্যাকআপ শুধু অ্যাডমিন নিতে পারেন"); return; }
+    var btxt2 = JSON.stringify(D, null, 2);
+    /* In the app: native save to Downloads (v1.0.27+). A blob: URL
+       can never download inside the WebView — on an older APK say so
+       and show the selectable box instead of a dead click. */
+    if(window.Android && typeof window.Android.saveTextFile === "function"){
+      try{
+        var res = String(window.Android.saveTextFile(backupFileName(), btxt2) || "");
+        if(res.indexOf("ok") === 0) toast("ব্যাকআপ সেভ হয়েছে — ফোনের Downloads ফোল্ডারে দেখুন (" + backupFileName() + ")");
+        else { showBackupBox(btxt2); toast("ডাউনলোড করা যায়নি — নিচের বাক্স থেকে কপি করুন বা শেয়ার বোতাম ব্যবহার করুন"); }
+      }catch(err2){ showBackupBox(btxt2); toast("ডাউনলোড করা যায়নি — নিচের বাক্স থেকে কপি করুন বা শেয়ার বোতাম ব্যবহার করুন"); }
+      return;
+    }
+    if(window.Android){
+      showBackupBox(btxt2);
+      toast("ডাউনলোডের জন্য অ্যাপ আপডেট করুন (সোনালি কার্ড) — আপাতত নিচের বাক্স থেকে কপি করে রাখুন");
+      return;
+    }
     try{
-      var blob = new Blob([JSON.stringify(D, null, 2)], { type: "application/json" });
+      var blob = new Blob([btxt2], { type: "application/json" });
       var a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "khejur-bag-school-backup-" + new Date().toISOString().slice(0,10) + ".json";
+      a.download = backupFileName();
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function(){ URL.revokeObjectURL(a.href); }, 5000);
       toast("ব্যাকআপ ডাউনলোড হচ্ছে");
-    }catch(err){ toast("ব্যাকআপ ডাউনলোড করা যায়নি"); }
+    }catch(err){ showBackupBox(btxt2); toast("ডাউনলোড করা যায়নি — নিচের বাক্স থেকে কপি করে রাখুন"); }
+  }
+  else if(act==="share-backup"){
+    if(!isAdmin()){ toast("ব্যাকআপ শুধু অ্যাডমিন নিতে পারেন"); return; }
+    var btxt3 = JSON.stringify(D, null, 2);
+    if(window.Android && typeof window.Android.shareTextFile === "function"){
+      try{
+        if(window.Android.shareTextFile(backupFileName(), btxt3)) return;
+      }catch(err3){}
+      showBackupBox(btxt3);
+      toast("শেয়ার করা যায়নি — নিচের বাক্স থেকে কপি করে রাখুন");
+      return;
+    }
+    if(window.Android){
+      showBackupBox(btxt3);
+      toast("শেয়ারের জন্য অ্যাপ আপডেট করুন (সোনালি কার্ড) — আপাতত নিচের বাক্স থেকে কপি করে রাখুন");
+      return;
+    }
+    try{
+      var bfile = new File([btxt3], backupFileName(), { type: "application/json" });
+      if(navigator.canShare && navigator.canShare({ files: [bfile] })){
+        navigator.share({ files: [bfile], title: "স্কুল অ্যাপ ব্যাকআপ" }).catch(function(){});
+        return;
+      }
+    }catch(err4){}
+    showBackupBox(btxt3);
+    toast("এই ব্রাউজারে শেয়ার চলবে না — ডাউনলোড বোতাম ব্যবহার করুন বা নিচের বাক্স থেকে কপি করুন");
   }
   else if(act==="fb-disconnect"){
     try{ localStorage.removeItem(FB_CONFIG_KEY); localStorage.setItem(FB_OFF_KEY,"1"); }catch(err){}
