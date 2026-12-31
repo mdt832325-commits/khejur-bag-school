@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-1840-complaintpoll" />
+<meta name="app-version" content="20261231-1910-adminpush" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -799,6 +799,50 @@ function maybeNotifyNewPending(){
     }catch(e){}
   }
 }
+
+/* Admin closed-app push via ntfy.sh (free, no key/server): the
+   sender's phone POSTs to a long random topic the admin subscribes
+   to in the ntfy Android app. OneSignal/FCM sending needs a secret
+   REST/service-account key that must never live in client code. */
+var ADMIN_PUSH_TOPIC = "khejur-admin-be73455c56677004";
+function notifyAdminPush(title, body){
+  try{
+    fetch("https://ntfy.sh/", { method:"POST", headers:{ "Content-Type":"application/json" },
+      body: JSON.stringify({ topic:ADMIN_PUSH_TOPIC, title:title, message:body, priority:4,
+        tags:["school"], click:"https://mdt832325-commits.github.io/khejur-bag-school/" }) }).catch(function(){});
+  }catch(e){}
+}
+/* In-app admin alert for new guardian messages + complaints (toast,
+   sound, vibration, browser notification) — same style as the
+   pending-account alert. Seen ids per device. */
+var ADMIN_ITEMS_SEEN_KEY="school-admin-items-seen";
+function maybeNotifyNewAdminItems(){
+  if(typeof isAdmin!=="function"||!isAdmin()||!D) return;
+  var seen=null;
+  try{ var raw=localStorage.getItem(ADMIN_ITEMS_SEEN_KEY); seen=raw?JSON.parse(raw):null; }catch(e){}
+  if(!Array.isArray(seen)) seen=[];
+  var fresh=[];
+  guardianMessagesToArray(D.guardianMessages||{}).forEach(function(m){
+    if(m && m.id && gmDirection(m)==="guardian" && !m.read && seen.indexOf("m:"+m.id)<0)
+      fresh.push({key:"m:"+m.id, text:"💬 নতুন বার্তা — "+(m.studentName||"শিক্ষার্থী")});
+  });
+  (D.complaints||[]).forEach(function(c){
+    if(c && c.id && !c.reply && seen.indexOf("c:"+c.id)<0)
+      fresh.push({key:"c:"+c.id, text:"📩 নতুন অভিযোগ — "+(c.name||"শিক্ষার্থী")});
+  });
+  fresh.forEach(function(f){ seen.unshift(f.key); });
+  try{ localStorage.setItem(ADMIN_ITEMS_SEEN_KEY, JSON.stringify(seen.slice(0,200))); }catch(e){}
+  if(!fresh.length) return;
+  var msg=fresh.length===1 ? fresh[0].text : (fresh[0].text+" (আরো "+(fresh.length-1)+"টি নতুন)");
+  try{ toast(msg); }catch(e){}
+  try{ if(navigator.vibrate) navigator.vibrate([300,120,300]); }catch(e){}
+  pendingAlertSound();
+  if(notifySupported()&&Notification.permission==="granted"){
+    try{ var n=new Notification(msg,{body:"স্কুল অ্যাপ খুলে দেখুন",icon:SCHOOL_LOGO,tag:"school-admin-item"});
+      n.onclick=function(){ try{window.focus();}catch(e){} try{n.close();}catch(e){} }; }catch(e){}
+  }
+}
+
 function requestNotifyPermission(){
   if(!notifySupported()){ toast("এই ব্রাউজারে নোটিফিকেশন সুবিধা নেই"); render(); return; }
   var done = function(perm){
@@ -1585,6 +1629,7 @@ function mergePrivate(priv){
   // An admin device keeps the per-child guardian nodes in step, so a
   // guardian picking a child always finds that child's records.
   syncChildData();
+  try{ maybeNotifyNewAdminItems(); }catch(e){}
 }
 /* ---------------- save: confirmed writes + fresh-fetch merge -------
    save() returns a Promise<boolean>: true only when the write is
@@ -2021,6 +2066,7 @@ function applyPublicSnapshot(val, fromRest){
     D.teachers.forEach(function(t){ delete t.phone; if(keepPhones["t_"+t.id]) t.phone = keepPhones["t_"+t.id]; });
     maybeNotifyNewUrgent(D.notices);
     maybeNotifyNewPending();
+    try{ maybeNotifyNewAdminItems(); }catch(e){}
     
 /* Auto-update: if a newer app version is live, clear caches and reload
    once — students/guardians never need to understand cache. */
@@ -12835,6 +12881,7 @@ document.addEventListener("submit", function(e){
             render();
             pushRegisteredStudent(sd).then(function(ok){
               if(ok){ ui._orphanHealOkPhone=rPhone; ui._orphanHealDonePhone=rPhone; ui._orphanHealOk=true; }
+              if(ok) notifyAdminPush("⏳ নতুন অ্যাকাউন্ট", rName+" ("+rClass+") অ্যাকাউন্ট খুলেছে — অ্যাপ্রুভ করুন");
               toast(ok ? "রেজিস্ট্রেশন হয়েছে — অ্যাডমিন অ্যাকসেপ্ট করলেই অ্যাকাউন্ট চালু হবে" : "রেজিস্ট্রেশন এই ফোনে হয়েছে, কিন্তু সার্ভারে পাঠানো যায়নি — ইন্টারনেট দেখে আবার অ্যাপ খুলুন, নিজে থেকেই পাঠিয়ে দেবে");
             });
           });
@@ -13091,6 +13138,7 @@ document.addEventListener("submit", function(e){
     D.guardianMessages[cph][cm.id] = cm;
     persistLocal(); render();
     toastAfter(pushGuardianMessageToPrivate(cm), "বার্তা পাঠানো হয়েছে — অ্যাডমিন উত্তর দিলে এখানেই দেখতে পাবেন");
+    notifyAdminPush("💬 নতুন বার্তা", (cst.name||"শিক্ষার্থী")+" বার্তা পাঠিয়েছে — অ্যাপ খুলে উত্তর দিন");
   }
   else if(kind==="guardian-reply"){
     /* Live chat (v1.0.16): the admin replies inside an open thread.
@@ -13349,6 +13397,7 @@ document.addEventListener("submit", function(e){
     // complaint-free. Only the admin ever reads that node.
     persistLocal(); render();
     toastAfter(pushComplaintToPrivate(comp), "আপনার অভিযোগ পাঠানো হয়েছে — শুধু অ্যাডমিন দেখতে পাবেন");
+    notifyAdminPush("📩 নতুন অভিযোগ", comp.name+" অভিযোগ পাঠিয়েছে — অ্যাপ খুলে দেখুন");
   }
   else if(kind==="complaint-reply"){
     var cid = v("id"), creply = v("reply");
