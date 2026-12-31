@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#cdeeda" />
-<meta name="app-version" content="20261231-2600-nagadstyle" />
+<meta name="app-version" content="20261231-2615-menufix" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1188,6 +1188,34 @@ html.dark #ad-fixed-banner{background:rgba(11,23,16,.97)}
 .steps li{margin-bottom:8px}
 
 @media (prefers-reduced-motion: reduce){button,.tab-btn,.admin-subnav button,.mini-btn,.person,.list-row,.role-tile{transition:none}button:active{transform:none}.ticker-track,.strip-track{animation:none}}
+
+/* ---- menufix: stacking + header layout + tab spacing (CSS only) ---- */
+/* Menu lives inside header>.wrap(z1); nav.tabs z40 painted over it.
+   Raise header above tabs/ticker/ad, keep sheets/dialogs above header. */
+header.mast{position:relative;z-index:65}
+.menu-scrim{z-index:66;background:rgba(6,40,24,.45)}
+.menu-panel{z-index:67;top:12px;right:12px;max-height:calc(100dvh - 24px)}
+.sheet-scrim{z-index:140}
+.notify-scrim{z-index:150}
+.dq-popup-scrim{z-index:160}
+.confirm-scrim{z-index:170}
+.toast{z-index:300}
+/* Header: logo never squeezed oval; name gets room, actions wrap below on narrow phones */
+.mast-in{flex-wrap:wrap;gap:10px 12px;padding:20px 16px 10px;align-items:center}
+.logo-btn{flex:none;line-height:0}
+.logo-btn img{width:60px;height:60px;object-fit:cover;display:block}
+.mast-in>div:not(.mast-actions){flex:1 1 180px;min-width:0}
+.mast-name{font-size:20px;line-height:1.22;overflow-wrap:break-word}
+.mast-en{font-size:10.5px;letter-spacing:.09em;line-height:1.45;margin:3px 0 7px;overflow-wrap:break-word}
+.mast-actions{flex:none;margin-left:auto;gap:7px;align-items:center}
+.icon-btn{width:40px;height:40px;padding:0;flex:none}
+.my-avatar-btn{width:40px;height:40px;flex:none}
+.school-badge{white-space:normal;line-height:1.35}
+/* Tab pill: solid backdrop so scrolled content never shows through / half-hidden */
+nav.tabs{z-index:40;padding:8px 12px 10px;background:linear-gradient(180deg,rgba(230,245,234,.96),rgba(244,250,246,.92));backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+html.dark nav.tabs{background:linear-gradient(180deg,rgba(16,40,26,.96),rgba(11,23,16,.92))}
+main{padding-top:14px}
+section.card,.notice,.person,.list-row{scroll-margin-top:92px}
 
 </style>
 </head>
