@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2345-msgname" />
+<meta name="app-version" content="20261231-2350-noticepush" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -918,6 +918,82 @@ function studentPhonesForComplaint(comp){
     if(matches.length===1) phones = phones.concat(studentGuardianPhones(matches[0]));
   }catch(e){}
   return phones;
+}
+
+/* ---- notice / broadcast push (31 Dec night) ----
+   Root cause of "নোটিশ গেছে কিন্তু নোটিফিকেশন যায়নি": publishing a
+   notice NEVER called sendPush — only a brand-new URGENT notice
+   tried the optional FCM server / a manual OneSignal dashboard
+   send, so a normal notice reached phones silently (only the
+   ~5-minute native poller buzzed, late). Now EVERY newly
+   published notice pushes instantly, with sound, to the phones it
+   targets — the same khejur-student-<phone>-kb7s3 topic each
+   phone's APK already listens on. Teachers subscribe on their
+   login phone too (syncNativeDeviceFlags), so the same topic
+   reaches them; no separate teacher topic exists in the APK. */
+function teacherPushPhones(){
+  var seen = {}, out = [];
+  function add(x){ var n = normPhone(x||""); if(n && n.length>=10 && !seen[n]){ seen[n]=true; out.push(n); } }
+  (D.teachers||[]).forEach(function(t){ if(t) add(t.phone); });
+  (D.teacherAccounts||[]).forEach(function(a){ if(a) add(a.phone); });
+  return out;
+}
+/* Who gets the push for a notice — mirrors canSeeNotice():
+   all -> every guardian account + every student record's linked
+   numbers + every teacher; class -> that class's families +
+   teachers; student -> that one family only. Deduped. */
+function noticePushRecipients(notice){
+  var seen = {}, out = [];
+  function add(x){ var n = normPhone(x||""); if(n && n.length>=10 && !seen[n]){ seen[n]=true; out.push(n); } }
+  function addStudent(st){ studentGuardianPhones(st).forEach(add); }
+  var tg = noticeTarget(notice);
+  if(tg.type==="student"){
+    var st = (D.students||[]).filter(function(x){ return String(x.id)===String(tg.studentId); })[0] || null;
+    if(st){
+      addStudent(st);
+      (D.guardians||[]).forEach(function(g){
+        if(g && String(g.profileName||"")===String(st.name||"")
+           && String(g.profileClass||"")===String(st.className||"")) add(g.phone);
+      });
+    }
+  } else if(tg.type==="class"){
+    (D.students||[]).forEach(function(x){ if(x && x.className===tg.className) addStudent(x); });
+    (D.guardians||[]).forEach(function(g){ if(g && String(g.profileClass||"")===tg.className) add(g.phone); });
+    teacherPushPhones().forEach(add);
+  } else {
+    (D.guardians||[]).forEach(function(g){ if(g) add(g.phone); });
+    (D.students||[]).forEach(function(x){ if(x) addStudent(x); });
+    teacherPushPhones().forEach(add);
+  }
+  return out;
+}
+/* Send to many phones without blocking the UI: batches of 20 in
+   parallel, batches one after another. Resolves {sent, failed,
+   total}; sendPush itself never rejects. */
+function broadcastPush(phones, title, body){
+  var list = (phones||[]).slice(), sent = 0, failed = 0;
+  function batch(i){
+    if(i >= list.length) return Promise.resolve({ sent:sent, failed:failed, total:list.length });
+    return Promise.all(list.slice(i, i+20).map(function(ph){
+      return sendPush("khejur-student-"+ph+"-kb7s3", title, body);
+    })).then(function(rs){
+      rs.forEach(function(r){ if(r && r.ok) sent++; else failed++; });
+      return batch(i+20);
+    });
+  }
+  return batch(0);
+}
+function pushNoticeToAll(notice){
+  var phones = noticePushRecipients(notice);
+  if(!phones.length){
+    toast("নোটিশ প্রকাশ হয়েছে, কিন্তু নোটিফিকেশন পাঠানোর মতো কোনো ফোন নম্বর পাওয়া যায়নি");
+    return;
+  }
+  broadcastPush(phones, "📢 নতুন নোটিশ",
+    String(notice.title||"নোটিশ")+" — অ্যাপ খুলে নোটিশটা দেখুন").then(function(r){
+    toast("নোটিফিকেশন পাঠানো হয়েছে "+bnNum(r.sent)+"টি ফোনে"
+      + (r.failed ? " ("+bnNum(r.failed)+"টি যায়নি)" : ""));
+  });
 }
 /* In-app admin alert for new guardian messages + complaints (toast,
    sound, vibration, browser notification) — same style as the
@@ -3118,6 +3194,10 @@ function canSeeNotice(n){
   if(isAdmin()) return true;
   var tg = noticeTarget(n);
   if(tg.type==="all") return true;
+  /* Teachers see class notices too (31 Dec): they receive the
+     instant push for them, so the notice must open in their app.
+     A student-targeted notice stays private to that family. */
+  if(tg.type==="class" && typeof isTeacher==="function" && isTeacher()) return true;
   if(!guardianPhone) return false;
   var kids = myChildren();
   if(tg.type==="class") return kids.some(function(s){ return s.className===tg.className; });
@@ -3563,7 +3643,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 24, versionName: "1.0.23", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 25, versionName: "1.0.24", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -3662,7 +3742,14 @@ function syncNativeDeviceFlags(){
   }catch(e){}
   try{
     if(window.Android && typeof window.Android.setGuardianPhone === "function"){
-      window.Android.setGuardianPhone(guardianPhone ? normPhone(guardianPhone) : "");
+      /* Teachers listen on the same khejur-student-<phone> topic
+         (31 Dec notice push): the APK has no teacher topic, and a
+         teacher phone otherwise subscribes to NOTHING, so notice /
+         teacher-message pushes could never reach it. A guardian
+         session on the same phone wins. Side effect is harmless:
+         the guardian-message poller watches an empty bucket. */
+      var _pushPhone = guardianPhone || ((typeof teacherPhone!=="undefined") ? teacherPhone : "");
+      window.Android.setGuardianPhone(_pushPhone ? normPhone(_pushPhone) : "");
     }
   }catch(e){}
   var kids = {ids: [], classes: []};
@@ -3698,7 +3785,7 @@ document.addEventListener("visibilitychange", function(){
   /* Back to foreground = re-assert login phone/admin flag to the
      APK, reviving the push service if a battery killer stopped
      it while the app was away (student notification, 31 Dec). */
-  try{ if(!document.hidden && (sessionPhone || guardianPhone)) syncNativeDeviceFlags(); }catch(e){}
+  try{ if(!document.hidden && (sessionPhone || guardianPhone || (typeof teacherPhone!=="undefined" && teacherPhone))) syncNativeDeviceFlags(); }catch(e){}
 });
 window.addEventListener("pagehide", function(){
   try{ stopWebAudioOnExit(); }catch(e){}
@@ -7217,6 +7304,50 @@ function photoStripHtml(s){
 
 function homeHtml(s){
   var html = "";
+  /* নোটিশ সবার উপরে (owner order 31 Dec night): the notice board
+     is the FIRST thing on home — above the update card, meeting,
+     promo video, quiz, বার্তা, lessons, photos and ads. It used to
+     sit below all of those, so a fresh notice was buried. Newest
+     notice first. */
+  html += '<h2 class="sec-title">'+icon("megaphone")+" নোটিশ বোর্ড</h2>";
+  html += '<div class="status-line" id="syncStatusHome" data-sync-status style="justify-content:flex-start;margin:2px 0 12px">'+statusHtml()+"</div>";
+  /* Admin alert: new মতামত / অভিযোগ since the admin last opened those
+     tabs (per-device seen stamps). Tapping jumps to the tab, which
+     marks them seen. Admin-only. */
+  if(isAdmin()){
+    var ou = opinionsUnreadCount(), cu = complaintsUnreadCount();
+    if(ou>0 || cu>0){
+      html += '<div class="card" style="border:2px solid var(--danger);margin-bottom:12px"><b>🔔 নতুন বার্তা এসেছে</b>'
+        + '<p class="dim small" style="margin:4px 0 8px">'
+        + (ou>0 ? 'নতুন মতামত ('+bnNum(ou)+')' : '')
+        + (ou>0 && cu>0 ? ' • ' : '')
+        + (cu>0 ? 'নতুন অভিযোগ ('+bnNum(cu)+')' : '')
+        + '</p><div class="row-btns">'
+        + (ou>0 ? '<button type="button" class="btn" data-act="goto" data-tab="opinions">মতামত দেখুন</button>' : '')
+        + (cu>0 ? '<button type="button" class="btn" data-act="goto" data-tab="complaints">অভিযোগ দেখুন</button>' : '')
+        + '</div></div>';
+    }
+  }
+  /* No info/search boxes on home (owner order 27 Dec): profile lives
+     ONLY behind the small round photo circle in the top corner.
+     Auto-link runs silently in the background. */
+  if(isGuardian()){
+    if(typeof refreshMyChildIdsIfStale==="function") refreshMyChildIdsIfStale();
+    if((ui.myChildIds===null || ui.myChildIds===undefined) && !ui.guardianIdsLoading) fetchMyChildIds();
+  }
+  var visNotices = visibleNotices().slice().sort(function(a,b){ return String(b.createdAt||"").localeCompare(String(a.createdAt||"")); });
+  if(!visNotices.length){
+    html += '<div class="card empty">এখনো কোনো নোটিশ দেওয়া হয়নি।<br/>অ্যাডমিন নোটিশ দিলে এখানে দেখা যাবে।</div>';
+  } else {
+    html += visNotices.map(function(n){
+      return '<article class="notice"><h3>'+esc(n.title)+'</h3><div class="meta">'+fmtDateBn(n.createdAt)
+        + ' &nbsp;<span class="pill">'+esc(noticeTargetLabel(n))+"</span>"
+        + (n.urgent?' &nbsp;<span class="pill urgent">জরুরি</span>':"")
+        + "</div><p>"+esc(n.body)+"</p>"+noticeFilesRowHtml(n)+"</article>";
+    }).join("");
+    if(isGuardian() && D.notices.length > visNotices.length)
+      html += '<p class="dim small" style="margin:2px 0 0">শুধু আপনার জন্য প্রযোজ্য নোটিশগুলোই দেখাচ্ছে — অন্য ক্লাস বা শিক্ষার্থীর নোটিশ এখানে আসে না।</p>';
+  }
   /* New-APK notice FIRST, at the very top of the logged-in home (all
      roles): a big gold update card. It disappears once this phone
      really runs the latest APK (bridge) or taps the download link. */
@@ -7288,45 +7419,6 @@ function homeHtml(s){
   html += photoStripHtml(s) + founderHtml(s);
   if(isTeacher()){
     html += '<div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:2px solid var(--accent);margin-bottom:12px"><div style="flex:1;min-width:160px"><b>শিক্ষক হিসেবে লগইন করা আছে</b><div class="dim small">'+esc(ui.teacherName||"শিক্ষক")+' • ফোন: '+esc(teacherPhone)+'</div></div><button type="button" class="btn ghost small" data-act="teacher-logout">লগআউট</button></div>';
-  }
-  html += '<h2 class="sec-title">'+icon("megaphone")+" নোটিশ বোর্ড</h2>";
-  html += '<div class="status-line" id="syncStatusHome" data-sync-status style="justify-content:flex-start;margin:2px 0 12px">'+statusHtml()+"</div>";
-  /* Admin alert: new মতামত / অভিযোগ since the admin last opened those
-     tabs (per-device seen stamps). Tapping jumps to the tab, which
-     marks them seen. Admin-only. */
-  if(isAdmin()){
-    var ou = opinionsUnreadCount(), cu = complaintsUnreadCount();
-    if(ou>0 || cu>0){
-      html += '<div class="card" style="border:2px solid var(--danger);margin-bottom:12px"><b>🔔 নতুন বার্তা এসেছে</b>'
-        + '<p class="dim small" style="margin:4px 0 8px">'
-        + (ou>0 ? 'নতুন মতামত ('+bnNum(ou)+')' : '')
-        + (ou>0 && cu>0 ? ' • ' : '')
-        + (cu>0 ? 'নতুন অভিযোগ ('+bnNum(cu)+')' : '')
-        + '</p><div class="row-btns">'
-        + (ou>0 ? '<button type="button" class="btn" data-act="goto" data-tab="opinions">মতামত দেখুন</button>' : '')
-        + (cu>0 ? '<button type="button" class="btn" data-act="goto" data-tab="complaints">অভিযোগ দেখুন</button>' : '')
-        + '</div></div>';
-    }
-  }
-  /* No info/search boxes on home (owner order 27 Dec): profile lives
-     ONLY behind the small round photo circle in the top corner.
-     Auto-link runs silently in the background. */
-  if(isGuardian()){
-    if(typeof refreshMyChildIdsIfStale==="function") refreshMyChildIdsIfStale();
-    if((ui.myChildIds===null || ui.myChildIds===undefined) && !ui.guardianIdsLoading) fetchMyChildIds();
-  }
-  var visNotices = visibleNotices();
-  if(!visNotices.length){
-    html += '<div class="card empty">এখনো কোনো নোটিশ দেওয়া হয়নি।<br/>অ্যাডমিন নোটিশ দিলে এখানে দেখা যাবে।</div>';
-  } else {
-    html += visNotices.map(function(n){
-      return '<article class="notice"><h3>'+esc(n.title)+'</h3><div class="meta">'+fmtDateBn(n.createdAt)
-        + ' &nbsp;<span class="pill">'+esc(noticeTargetLabel(n))+"</span>"
-        + (n.urgent?' &nbsp;<span class="pill urgent">জরুরি</span>':"")
-        + "</div><p>"+esc(n.body)+"</p>"+noticeFilesRowHtml(n)+"</article>";
-    }).join("");
-    if(isGuardian() && D.notices.length > visNotices.length)
-      html += '<p class="dim small" style="margin:2px 0 0">শুধু আপনার জন্য প্রযোজ্য নোটিশগুলোই দেখাচ্ছে — অন্য ক্লাস বা শিক্ষার্থীর নোটিশ এখানে আসে না।</p>';
   }
   /* Adsterra banner ad (320x50, Placement ID 32366657, adult ads OFF): it
      no longer lives here. It sits in the fixed bottom bar #ad-fixed-banner
@@ -8234,11 +8326,13 @@ function setTeacherSession(t, phone){
   teacherPhone = normPhone(phone || (t && t.phone) || "");
   teacherSession = { phone:teacherPhone, teacherId:(t && t.id) || "", name:(t && t.name) || "শিক্ষক", classes:(t && t.classes) || (t && t.classTaken ? [t.classTaken] : []), subjects:(t && t.subjects) || (t && t.subject ? [t.subject] : []) };
   ui.teacherId = teacherSession.teacherId; ui.teacherName = teacherSession.name; ui.teacherPhone = teacherPhone;
+  if(typeof syncNativeDeviceFlags==="function") syncNativeDeviceFlags();
   if(typeof clearAdminReveal==="function") clearAdminReveal();
   try{ localStorage.setItem("school-teacher-session", JSON.stringify(teacherSession)); }catch(e){}
 }
 function clearTeacherSession(){
   teacherPhone = ""; teacherSession = null;
+  if(typeof syncNativeDeviceFlags==="function") syncNativeDeviceFlags();
   ui.teacherId = null; ui.teacherName = ""; ui.teacherPhone = "";
   try{ localStorage.removeItem("school-teacher-session"); }catch(e){}
 }
@@ -8253,6 +8347,7 @@ function restoreTeacherSession(){
   var t = findTeacherByPhoneLocal(teacherPhone);
   if(t){ ui.teacherId = t.id; ui.teacherName = t.name || "শিক্ষক"; ui.teacherPhone = teacherPhone; return; }
   ui.teacherName = (teacherSession && teacherSession.name) || "শিক্ষক"; ui.teacherPhone = teacherPhone;
+  if(typeof syncNativeDeviceFlags==="function") syncNativeDeviceFlags();
 }
 function pushTeacherMessageToPrivate(m){
   var payload = { id:m.id, title:m.title, text:m.text, sender:m.sender || "", createdAt:m.createdAt, replies:m.replies || [] };
@@ -10708,7 +10803,7 @@ function adminNoticesHtml(){
     + (ed?'<button type="button" class="btn ghost" data-act="notice-cancel-edit">বাতিল</button>':"") + "</div></form></section>";
   html += '<h3 style="margin:4px 0 10px">সব নোটিশ ('+bnNum(D.notices.length)+")</h3>";
   if(!D.notices.length) html += '<div class="card empty">কোনো নোটিশ নেই।</div>';
-  html += D.notices.map(function(n){
+  html += D.notices.slice().sort(function(a,b){ return String(b.createdAt||"").localeCompare(String(a.createdAt||"")); }).map(function(n){
     return '<div class="list-row"><div class="grow"><b>'+esc(n.title)+'</b><small>'+fmtDateBn(n.createdAt)+" • "+esc(noticeTargetLabel(n))+(n.urgent?" • জরুরি":"")+'</small></div>'
       + '<button type="button" class="mini-btn" data-act="notice-edit" data-id="'+esc(n.id)+'\">সম্পাদনা</button>'
       + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="notice" data-id="'+esc(n.id)+'\" data-label="এই নোটিশটি মুছে ফেলবেন?">মুছুন</button></div>';
@@ -13563,21 +13658,14 @@ document.addEventListener("submit", function(e){
     toastAfter(noticeSave, noticeIsNew
       ? (tType==="all" ? "নোটিশ প্রকাশ হয়েছে — সব শিক্ষার্থী এখন দেখতে পাবেন" : "নোটিশ প্রকাশ হয়েছে — শুধু "+noticeTargetLabel(data)+" দেখতে পাবেন")
       : "নোটিশ আপডেট হয়েছে");
-    // A brand-new urgent notice also goes out as a push, so it lands
-    // on guardians' lock screens even with the app closed: via the
-    // FCM push server when one is configured, otherwise the admin
-    // sends the same text from the OneSignal dashboard (the REST API
-    // key is never stored in this app — see the OneSignal section).
-    if(noticeIsNew && data.urgent){ noticeSave.then(function(noticeOk){ if(!noticeOk) return;
-      if(data.targetType!=="all"){
-        var tPh = "";
-        try{ var ts = D.students.filter(function(x){ return x.id===data.targetStudentId; })[0]; if(ts) tPh = studentGuardianPhones(ts).join(", "); }catch(e){}
-        if(tPh) toast("জরুরি নোটিশ শুধু "+noticeTargetLabel(data)+"-এর জন্য — সবাইকে পুশ পাঠাবেন না। ওই একজনকে পুশ পাঠাতে OneSignal ড্যাশবোর্ডে Messages → New Push → Tag guardian_phone = "+tPh+" দিয়ে পাঠান");
-        else toast("জরুরি নোটিশ শুধু "+noticeTargetLabel(data)+"-এর জন্য — OneSignal দিয়ে সবাইকে পুশ পাঠাবেন না, অ্যাপের ভেতরের নোটিফিকেশন শুধু তারাই পাবেন");
-      }
-      else if(fcmSendUrl()) sendFcmPush(data);
-      else toast("জরুরি নোটিশ প্রকাশ হয়েছে — ফোনে পুশ পাঠাতে OneSignal ড্যাশবোর্ড (Messages → New Push) থেকে এই শিরোনামটাই পাঠিয়ে দিন");
-    }); }
+    /* EVERY newly published notice pushes instantly with sound to
+       the phones it targets (31 Dec order) — normal or urgent,
+       all/class/student. Edit/delete never push. Sent only after
+       the save lands, so a failed save never buzzes phones for a
+       notice that does not exist. The old urgent-only FCM/
+       OneSignal path is superseded by this (it was why normal
+       notices arrived silently). */
+    if(noticeIsNew){ noticeSave.then(function(noticeOk){ if(noticeOk) pushNoticeToAll(data); }); }
   }
   else if(kind==="student"){
     /* A photo still being made must never be saved over: wait for the
@@ -14036,7 +14124,16 @@ document.addEventListener("submit", function(e){
     if(!isAdmin()){ toast("শুধু অ্যাডমিন শিক্ষক বার্তা পাঠাতে পারেন"); return; }
     var tm = { id:uid(), title:v("title"), text:v("text"), sender:(currentAdmin() ? currentAdmin().name : "প্রধান অ্যাডমিন"), createdAt:new Date().toISOString(), replies:[] };
     if(!Array.isArray(D.teacherMessages)) D.teacherMessages = [];
-    D.teacherMessages.unshift(tm); render(); toastAfter(save(), "শিক্ষক বার্তা পাঠানো হয়েছে — সব শিক্ষক দেখতে পাবেন");
+    D.teacherMessages.unshift(tm); render();
+    var tmSave = save();
+    toastAfter(tmSave, "শিক্ষক বার্তা পাঠানো হয়েছে — সব শিক্ষক দেখতে পাবেন");
+    tmSave.then(function(ok){ if(!ok) return;
+      var tPhones = teacherPushPhones();
+      if(tPhones.length) broadcastPush(tPhones, "💬 শিক্ষক বার্তা",
+        String(tm.title||"নতুন বার্তা")+" — অ্যাপ খুলে দেখুন").then(function(r){
+        toast("নোটিফিকেশন পাঠানো হয়েছে "+bnNum(r.sent)+"জন শিক্ষকের ফোনে");
+      });
+    });
   }
   else if(kind==="teacher-reply"){
     /* The reply form only renders for admin/teacher, but the submit
@@ -14059,6 +14156,17 @@ document.addEventListener("submit", function(e){
     else if(fbAuthUser){ persistLocal(); replyWrite = pushTeacherReplyToPrivate(mid, replyObj); }
     else { persistLocal(); replyWrite = pushTeacherMessageToPrivate(foundMsg); }
     render(); toastAfter(replyWrite, "আপনার উত্তর পাঠানো হয়েছে");
+    /* Instant push for teacher-thread replies too (31 Dec): admin
+       reply -> every teacher; teacher reply -> admin topic. */
+    replyWrite.then(function(ok){ if(!ok) return;
+      if(isAdmin()){
+        var tPhones2 = teacherPushPhones();
+        if(tPhones2.length) broadcastPush(tPhones2, "💬 শিক্ষক বার্তার উত্তর",
+          "অ্যাডমিন উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
+      } else {
+        notifyAdminPush("💬 শিক্ষকের উত্তর", who+" শিক্ষক বার্তায় উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
+      }
+    });
   }
   else if(kind==="teacher-login"){
     var tph=normPhone(v("username")||v("phone")), tpw=v("password");
