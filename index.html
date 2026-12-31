@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2300-msgaudit" />
+<meta name="app-version" content="20261231-2330-nativepush" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -831,15 +831,48 @@ function maybeNotifyNewPending(){
    to in the ntfy Android app. OneSignal/FCM sending needs a secret
    REST/service-account key that must never live in client code. */
 var ADMIN_PUSH_TOPIC = "khejur-admin-be73455c56677004";
-function notifyAdminPush(title, body){
+/* Push sender (31 Dec night, screenshot proof): the JSON fetch
+   REJECTED on the admin phone (toast took the .catch branch)
+   while the native SSE stream showed সংযোগ যুক্ত — the domain is
+   reachable, but Content-Type: application/json forces a CORS
+   preflight that fails in the WebView, so no push ever left the
+   phone. Fix: send natively through the APK bridge
+   (Android.postPush, plain HttpURLConnection, no CORS at all);
+   browser fallback is a SIMPLE request (text/plain body, title
+   etc. as query params) which needs no preflight either.
+   Resolves {ok, status, via, error} — never rejects. */
+var _pushCbSeq = 0, _pushCbs = {};
+window.__pushCb = function(id, status, error){
+  var cb = _pushCbs[id]; if(!cb) return; delete _pushCbs[id];
+  cb({ ok: status>=200 && status<300, status: status, via: "app", error: error||"" });
+};
+function sendPush(topic, title, body){
   try{
-    /* keepalive: the sender often closes the app right after
-       sending — without it the browser aborts this fetch and the
-       admin never gets the push (31 Dec report). */
-    return fetch("https://ntfy.sh/", { method:"POST", keepalive:true, headers:{ "Content-Type":"application/json" },
-      body: JSON.stringify({ topic:ADMIN_PUSH_TOPIC, title:title, message:body, priority:4,
-        tags:["school"], click:"https://mdt832325-commits.github.io/khejur-bag-school/" }) });
-  }catch(e){ return Promise.reject(e); }
+    if(window.Android && typeof Android.postPush==="function"){
+      return new Promise(function(resolve){
+        var id = "p"+(++_pushCbSeq);
+        _pushCbs[id] = resolve;
+        setTimeout(function(){
+          if(_pushCbs[id]){ delete _pushCbs[id];
+            resolve({ ok:false, status:0, via:"app", error:"সময় শেষ (timeout)" }); }
+        }, 15000);
+        try{ Android.postPush(topic, title, body, id); }
+        catch(e){ delete _pushCbs[id];
+          resolve({ ok:false, status:0, via:"app", error:String(e&&e.message||e) }); }
+      });
+    }
+  }catch(e){}
+  var url = "https://ntfy.sh/"+encodeURIComponent(topic)
+    +"?title="+encodeURIComponent(title)+"&priority=4&tags=school"
+    +"&click="+encodeURIComponent("https://mdt832325-commits.github.io/khejur-bag-school/");
+  return fetch(url, { method:"POST", keepalive:true,
+      headers:{ "Content-Type":"text/plain;charset=UTF-8" }, body: body })
+    .then(function(r){ return { ok:r.ok, status:r.status, via:"web", error:"" }; })
+    .catch(function(e){ return { ok:false, status:0, via:"web",
+      error:String(e&&e.message||e) }; });
+}
+function notifyAdminPush(title, body){
+  return sendPush(ADMIN_PUSH_TOPIC, title, body);
 }
 /* Instant push to ONE student (APK v1.0.17): the student's APK
    listens on khejur-student-<phone>-kb7s3 (salt suffix, same in
@@ -859,11 +892,7 @@ function notifyStudentPush(phone, title, body){
     var ph = normPhone(x||"");
     if(!ph || seen[ph]) return;
     seen[ph] = true;
-    try{
-      jobs.push(fetch("https://ntfy.sh/", { method:"POST", keepalive:true, headers:{ "Content-Type":"application/json" },
-        body: JSON.stringify({ topic:"khejur-student-"+ph+"-kb7s3", title:title, message:body, priority:4,
-          tags:["school"], click:"https://mdt832325-commits.github.io/khejur-bag-school/" }) }));
-    }catch(e){}
+    jobs.push(sendPush("khejur-student-"+ph+"-kb7s3", title, body));
   });
   return Promise.all(jobs);
 }
@@ -3534,7 +3563,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 23, versionName: "1.0.22", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 24, versionName: "1.0.23", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -12221,10 +12250,9 @@ document.addEventListener("click", function(e){
     toast("টেস্ট নোটিফিকেশন পাঠানো হচ্ছে…");
     notifyAdminPush("🔔 টেস্ট নোটিফিকেশন", "এটা দেখতে পেলে নোটিফিকেশন ব্যবস্থা ঠিক আছে — খেজুরবাগ ডিজিটাল স্কুল টু")
       .then(function(r){
-        if(r && r.ok) toast("পাঠানো হয়েছে — ফোনের উপরে নোটিফিকেশন উঠেছে কি না দেখুন। না উঠলে ফোনের Settings → Apps → স্কুল অ্যাপ → Notifications Allow করুন");
-        else toast("পাঠানো যায়নি (সার্ভার উত্তর: "+(r?r.status:"?")+") — ইন্টারনেট দেখে আবার চেষ্টা করুন");
-      })
-      .catch(function(){ toast("পাঠানো যায়নি — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন"); });
+        if(r && r.ok) toast("পাঠানো হয়েছে (সার্ভার "+r.status+") — ফোনের উপরে নোটিফিকেশন উঠেছে কি না দেখুন। না উঠলে Settings → Apps → স্কুল অ্যাপ → Notifications Allow করুন");
+        else toast("পাঠানো যায়নি — সার্ভার উত্তর: "+(r?r.status:0)+((r&&r.error)?" ("+r.error+")":"")+"। এই লেখাটার স্ক্রিনশট পাঠান");
+      });
   }
   else if(act==="student-push-test"){
     syncNativeDeviceFlags();
@@ -12233,9 +12261,9 @@ document.addEventListener("click", function(e){
       .then(function(rs){
         var ok = rs && rs.length && rs.every(function(r){ return r && r.ok; });
         if(ok) toast("পাঠানো হয়েছে — ফোনের উপরে নোটিফিকেশন উঠেছে কি না দেখুন। না উঠলে Settings → Apps → স্কুল অ্যাপ → Notifications Allow করুন, আর অ্যাপটা একবার খুলে রাখুন");
-        else toast("পাঠানো যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন");
-      })
-      .catch(function(){ toast("পাঠানো যায়নি — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন"); });
+        else { var r0=(rs&&rs[0])||{};
+          toast("পাঠানো যায়নি — সার্ভার উত্তর: "+(r0.status||0)+(r0.error?" ("+r0.error+")":"")+"। এই লেখাটার স্ক্রিনশট পাঠান"); }
+      });
   }
   else if(act==="logout"){
     sessionPhone=""; authSignOut(); clearLocalSessionData(); syncNativeDeviceFlags();
