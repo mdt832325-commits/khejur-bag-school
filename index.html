@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-1945-complaintphone" />
+<meta name="app-version" content="20261231-2015-pushtest" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -807,10 +807,13 @@ function maybeNotifyNewPending(){
 var ADMIN_PUSH_TOPIC = "khejur-admin-be73455c56677004";
 function notifyAdminPush(title, body){
   try{
-    fetch("https://ntfy.sh/", { method:"POST", headers:{ "Content-Type":"application/json" },
+    /* keepalive: the sender often closes the app right after
+       sending — without it the browser aborts this fetch and the
+       admin never gets the push (31 Dec report). */
+    return fetch("https://ntfy.sh/", { method:"POST", keepalive:true, headers:{ "Content-Type":"application/json" },
       body: JSON.stringify({ topic:ADMIN_PUSH_TOPIC, title:title, message:body, priority:4,
-        tags:["school"], click:"https://mdt832325-commits.github.io/khejur-bag-school/" }) }).catch(function(){});
-  }catch(e){}
+        tags:["school"], click:"https://mdt832325-commits.github.io/khejur-bag-school/" }) });
+  }catch(e){ return Promise.reject(e); }
 }
 /* Instant push to ONE student (APK v1.0.17): the student's APK
    listens on khejur-student-<phone>-kb7s3 (salt suffix, same in
@@ -820,7 +823,7 @@ function notifyStudentPush(phone, title, body){
   try{
     var ph = normPhone(phone||"");
     if(!ph) return;
-    fetch("https://ntfy.sh/", { method:"POST", headers:{ "Content-Type":"application/json" },
+    fetch("https://ntfy.sh/", { method:"POST", keepalive:true, headers:{ "Content-Type":"application/json" },
       body: JSON.stringify({ topic:"khejur-student-"+ph+"-kb7s3", title:title, message:body, priority:4,
         tags:["school"], click:"https://mdt832325-commits.github.io/khejur-bag-school/" }) }).catch(function(){});
   }catch(e){}
@@ -3360,7 +3363,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 19, versionName: "1.0.18", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 20, versionName: "1.0.19", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -11128,10 +11131,22 @@ function adminAdminsHtml(){
   return html;
 }
 
+function pushStatusText(){
+  try{
+    if(window.Android && typeof window.Android.getPushStatus === "function"){
+      return String(window.Android.getPushStatus() || "");
+    }
+  }catch(e){}
+  return "এই ফোনে APK-র নোটিফিকেশন সার্ভিস নেই (ব্রাউজার/PWA মোড) — APK v1.0.19 install করুন";
+}
 function adminSettingsHtml(){
   var s = D.settings;
   var cfg = getFbConfig();
-  var html = '<section class="card"><h2 class="sec-title">'+icon("landmark")+' স্কুলের তথ্য</h2>'
+  var html = '<section class="card"><h2 class="sec-title">'+icon("bell")+' 🔔 নোটিফিকেশন টেস্ট</h2>'
+    + '<p class="dim small">ছাত্র বার্তা/অভিযোগ পাঠালে বা নতুন অ্যাকাউন্ট খুললে এই ফোনে সঙ্গে সঙ্গে নোটিফিকেশন আসার কথা। নিচের বোতামে চাপ দিলে এখনই একটা টেস্ট নোটিফিকেশন এই ফোনেই পাঠানো হবে — ফোনের উপরে পপ-আপ উঠলে ব্যবস্থা ঠিক আছে।</p>'
+    + '<p class="small" style="margin:0 0 10px">অবস্থা: <b>'+esc(pushStatusText())+'</b></p>'
+    + '<button type="button" class="btn wide" data-act="push-test">🔔 নোটিফিকেশন টেস্ট করুন</button></section>';
+  html += '<section class="card"><h2 class="sec-title">'+icon("landmark")+' স্কুলের তথ্য</h2>'
     + '<form data-form="settings">'
     + '<div class="photo-pick">'
     + '<img src="'+((typeof photoBlobUrl!=="undefined" && photoBlobUrl["logo"]) ? esc(photoBlobUrl["logo"]) : (safeImg(ui.pendingLogo || s.logoUrl) || SCHOOL_LOGO))+'" alt="" style="border-radius:999px" />'
@@ -11752,6 +11767,16 @@ document.addEventListener("click", function(e){
     el.innerHTML = icon(show?"eyeoff":"eye","sm");
   }
   else if(act==="show-forgot"){ var fc=document.getElementById("forgotCard"); if(fc){ fc.hidden=false; fc.scrollIntoView({behavior:"smooth"}); } }
+  else if(act==="push-test"){
+    syncNativeDeviceFlags();
+    toast("টেস্ট নোটিফিকেশন পাঠানো হচ্ছে…");
+    notifyAdminPush("🔔 টেস্ট নোটিফিকেশন", "এটা দেখতে পেলে নোটিফিকেশন ব্যবস্থা ঠিক আছে — খেজুরবাগ ডিজিটাল স্কুল টু")
+      .then(function(r){
+        if(r && r.ok) toast("পাঠানো হয়েছে — ফোনের উপরে নোটিফিকেশন উঠেছে কি না দেখুন। না উঠলে ফোনের Settings → Apps → স্কুল অ্যাপ → Notifications Allow করুন");
+        else toast("পাঠানো যায়নি (সার্ভার উত্তর: "+(r?r.status:"?")+") — ইন্টারনেট দেখে আবার চেষ্টা করুন");
+      })
+      .catch(function(){ toast("পাঠানো যায়নি — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন"); });
+  }
   else if(act==="logout"){
     sessionPhone=""; authSignOut(); clearLocalSessionData(); syncNativeDeviceFlags();
     clearAdminReveal(); ui.entryMode=null; ui.tab="home"; render(); toast("লগআউট হয়েছে");
@@ -13830,6 +13855,11 @@ ui.forceEntry = readEntryParam();
 applyTheme();
 render();
 syncNativeDeviceFlags();
+/* Every minute while logged in, re-assert the native flags — this
+   restarts the APK push service if an OEM battery killer stopped
+   it, and re-marks this phone as admin/student after any boot
+   where the dataset had not loaded yet (31 Dec report). */
+setInterval(function(){ try{ if(sessionPhone || guardianPhone) syncNativeDeviceFlags(); }catch(e){} }, 60000);
 var bootCfg = getFbConfig();
 if(bootCfg) connectFirebase(bootCfg, true);
 
