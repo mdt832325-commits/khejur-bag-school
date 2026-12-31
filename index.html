@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2130-wachat-studentpush" />
+<meta name="app-version" content="20261231-2200-msgdelivery" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1822,6 +1822,35 @@ function mergeKeyMap(localMap, freshMap, baseMap){
   });
   return out;
 }
+/* Per-phone, per-message merge: mergeKeyMap kept the WHOLE local
+   bucket, so an admin save() could wipe a student message that had
+   just landed in the same bucket (and vice versa). Merge by id. */
+function mergeGuardianMessages(localMap, freshMap, baseMap){
+  var local=(localMap&&typeof localMap==="object")?localMap:{};
+  var fresh=(freshMap&&typeof freshMap==="object")?freshMap:{};
+  var base=(baseMap&&typeof baseMap==="object")?baseMap:null;
+  var out={};
+  var phones={};
+  [local,fresh].forEach(function(m){ Object.keys(m).forEach(function(ph){ phones[ph]=true; }); });
+  Object.keys(phones).forEach(function(ph){
+    var lb=(local[ph]&&typeof local[ph]==="object")?local[ph]:{};
+    var fb=(fresh[ph]&&typeof fresh[ph]==="object")?fresh[ph]:{};
+    var bb=(base&&base[ph]&&typeof base[ph]==="object")?base[ph]:null;
+    var bucket={};
+    Object.keys(lb).forEach(function(id){
+      if(bb && bb[id]!==undefined && fb[id]===undefined && stableSig(lb[id])===stableSig(bb[id])) return;
+      if(bb && fb[id]!==undefined && stableSig(lb[id])===stableSig(bb[id]) && stableSig(fb[id])!==stableSig(bb[id])){ bucket[id]=cloneJson(fb[id]); return; }
+      bucket[id]=lb[id];
+    });
+    Object.keys(fb).forEach(function(id){
+      if(lb[id]!==undefined) return;
+      if(bb && bb[id]!==undefined) return;
+      bucket[id]=cloneJson(fb[id]);
+    });
+    if(Object.keys(bucket).length) out[ph]=bucket;
+  });
+  return out;
+}
 function mergeFreshData(freshPub, freshPriv){
   var changed = false;
   var before = ""; try{ before = stableSig(D); }catch(e){}
@@ -1851,7 +1880,7 @@ function mergeFreshData(freshPub, freshPriv){
     ["complaints","deletionRequests"].forEach(function(c){
       D[c] = mergeCollection(D[c], complaintsToArray(freshPriv[c]), complaintsToArray(bv[c]), []);
     });
-    D.guardianMessages = mergeKeyMap(D.guardianMessages, freshPriv.guardianMessages, bv.guardianMessages);
+    D.guardianMessages = mergeGuardianMessages(D.guardianMessages, freshPriv.guardianMessages, bv.guardianMessages);
     D.calls = mergeKeyMap(D.calls, freshPriv.calls, bv.calls);
     D.teacherAttendance = mergeKeyMap(D.teacherAttendance, freshPriv.teacherAttendance, bv.teacherAttendance);
     /* Phones / parents / ID for records merged in from elsewhere live
@@ -2177,12 +2206,16 @@ function applyPublicSnapshot(val, fromRest){
    once — students/guardians never need to understand cache. */
 try{
   var _myVer=(document.querySelector('meta[name="app-version"]')||{}).content||"";
-  if(_myVer && !sessionStorage.getItem("app-ver-checked")){
-    sessionStorage.setItem("app-ver-checked","1");
+  if(_myVer){
+    /* Check on EVERY sync, not once per session: the app often stays
+       alive in memory for days, and a once-per-session check meant
+       new UI/fixes never arrived until force-close (31 Dec). Reload
+       at most once per new version to avoid loops. */
     fetch("index.html?vercheck="+Date.now(),{cache:"no-store"}).then(function(r){return r.text();}).then(function(t){
       var m=t.match(/name="app-version" content="([^"]+)"/);
-      if(m && m[1]!==_myVer){
-        var done=function(){ location.reload(); };
+      if(m && m[1]!==_myVer && sessionStorage.getItem("app-ver-reloaded")!==m[1]){
+        sessionStorage.setItem("app-ver-reloaded", m[1]);
+        var done=function(){ location.replace(location.pathname+"?v="+Date.now()); };
         if(window.caches){ caches.keys().then(function(ks){ return Promise.all(ks.map(function(k){return caches.delete(k);})); }).then(done,done); }
         else done();
       }
@@ -4183,7 +4216,7 @@ function markOpinionsComplaintsSeen(){
   if(ui.tab==="opinions"){ var n = newestCreatedAt(D.opinions); if(n) setSeenStamp(OPINIONS_SEEN_KEY, n); }
   else if(ui.tab==="complaints"){ var m = newestCreatedAt(D.complaints); if(m) setSeenStamp(COMPLAINTS_SEEN_KEY, m); }
 }
-var guardianMsgLoaded = false, guardianMsgLoading = false;
+var guardianMsgLoaded = false, guardianMsgLoading = false, guardianMsgError = false;
 var guardianChatPollTimer = null;
 function fetchGuardianMessages(done, force){
   if(!isGuardian() || !guardianPhone){ if(done) done(); return; }
@@ -4207,7 +4240,7 @@ function fetchGuardianMessages(done, force){
     })
     .then(function(r){ if(!r.ok) throw new Error("http " + r.status); return r.json(); })
     .then(function(val){
-      guardianMsgLoading = false; guardianMsgLoaded = true;
+      guardianMsgLoading = false; guardianMsgLoaded = true; guardianMsgError = false;
       if(!D.guardianMessages || typeof D.guardianMessages !== "object") D.guardianMessages = {};
       if(val) D.guardianMessages[ph] = val;
       persistLocal();
@@ -4216,7 +4249,7 @@ function fetchGuardianMessages(done, force){
          never rebuilds the DOM under the guardian's fingers. */
       renderFromSync();
     })
-    .catch(function(){ guardianMsgLoading = false; if(done) done(); });
+    .catch(function(){ guardianMsgLoading = false; guardianMsgError = true; if(done) done(); renderFromSync(); });
   });
 }
 /* Live chat (v1.0.16): while the guardian has the বার্তা tab open,
@@ -4269,6 +4302,33 @@ function pushGuardianMessageToPrivate(m){
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
     })); }
   return Promise.resolve(isLocalOnlyMode() && persistLocal());
+}
+/* Admin বার্তা must land in EVERY linked number's bucket: rules v3
+   lets a student read ONLY guardianMessages/<loginPhone>, so a copy
+   written only to the record's chosen number is invisible when the
+   student logs in with another linked/self-registered number
+   (31 Dec root cause: বার্তা যায় না + notification topic mismatch).
+   Same message id in each bucket; each copy's guardianPhone = its
+   own bucket so myGuardianMessages() matches on that phone. */
+function adminMessagePhones(st, extra){
+  var phones = [];
+  try{ if(st) phones = phones.concat(studentGuardianPhones(st)); }catch(e){}
+  (Array.isArray(extra)?extra:[extra]).forEach(function(x){ var n=normPhone(x||""); if(n) phones.push(n); });
+  var seen={}, out=[];
+  phones.forEach(function(n){ if(n && !seen[n]){ seen[n]=true; out.push(n); } });
+  return out;
+}
+function putAdminMessageEverywhere(msg, phones){
+  if(!D.guardianMessages || typeof D.guardianMessages !== "object") D.guardianMessages = {};
+  var jobs = [];
+  phones.forEach(function(ph){
+    var copy = {}; Object.keys(msg).forEach(function(k){ copy[k]=msg[k]; });
+    copy.guardianPhone = ph;
+    if(!D.guardianMessages[ph] || typeof D.guardianMessages[ph] !== "object") D.guardianMessages[ph] = {};
+    D.guardianMessages[ph][copy.id] = copy;
+    jobs.push(pushGuardianMessageToPrivate(copy));
+  });
+  return jobs;
 }
 function deleteGuardianMessageFromPrivate(ph, id){
   if(fbPriv && !restMode){
@@ -4415,16 +4475,20 @@ function guardianMessagesHtml(){
     + '<p class="dim small" style="margin:4px 0">স্কুল থেকে কল এলে অ্যাপ খোলা থাকলে সাথে সাথে বাজবে; অ্যাপ বন্ধ থাকলে ফোনের ~৫ মিনিটের স্বয়ংক্রিয় চেকটিতে ধরা পড়ে বাজবে — সাধারণত ৫ মিনিটের মধ্যে। এতে কোনো অতিরিক্ত ব্যাটারি খরচ হয় না, ব্যাটারি সেটিংস বদলাতে হয় না। কল ধরতে ইন্টারনেট লাগবে।</p>'
     + (callFullScreenOk() ? "" : '<p class="dim small" style="margin:4px 0">লক স্ক্রিনে কল দেখতে Settings → Special app access → Manage full screen intents → Khejur Bag Madrasa চালু করুন।</p>')
     + '</div>';
+  if(guardianMsgError && !guardianMsgLoaded){
+    html += '<div class="detail-box" style="margin:10px 0;border:2px solid #dc2626"><h4>⚠️ বার্তা আনা যাচ্ছে না</h4><p class="dim small" style="margin:4px 0">লগআউট করে আবার লগইন করুন — তাহলে অ্যাডমিনের বার্তা দেখা যাবে।</p></div>';
+  }
   if(guardianMsgLoading && !guardianMsgLoaded){
-    html += '<div class="card empty">বার্তা লোড হচ্ছে…</div>';
+    html += '<div class="wa-thread"><div class="wa-day">বার্তা লোড হচ্ছে…</div></div>';
   } else if(!thread.length){
-    html += '<div class="card empty">এখনো কোনো বার্তা আসেনি।<br/>অ্যাডমিনকে কিছু জানাতে চাইলে নিচে লিখে পাঠান।</div>';
+    html += '<div class="wa-thread"><div class="wa-day">এখনো কোনো বার্তা আসেনি — নিচে লিখে অ্যাডমিনকে পাঠান</div></div>';
   } else {
     markGuardianMessagesRead();
     html += waThreadHtml(thread.map(function(t){
       return { m:t.m, bot:t.bot, own: t.bot==="q" ? true : gmDirection(t.m)==="guardian" };
     }));
   }
+  html += waInputBarHtml("guardian-chat", "বার্তা লিখুন…");
   /* Quick questions: tap one and the bot answers instantly. */
   html += '<p class="dim small" style="margin:12px 0 6px">সাধারণ প্রশ্ন — চাপলেই সাথে সাথে উত্তর পাবেন:</p>'
     + '<div class="row-btns" style="flex-wrap:wrap;margin-bottom:4px">'
@@ -4432,7 +4496,6 @@ function guardianMessagesHtml(){
     + '</div>';
   /* Reply box: always shown (even with no messages yet) so the
      guardian can start the conversation. */
-  html += waInputBarHtml("guardian-chat", "বার্তা লিখুন…");
   return html;
 }
 /* Admin conversation list (v1.0.16): one row per guardian phone with
@@ -4545,10 +4608,18 @@ function adminGuardianMessagesHtml(){
   html += '</section>';
   /* Sent list: admin-direction messages only (the heading is
      "পাঠানো" — the guardian's replies live in the threads above). */
-  var list = guardianMessagesToArray(D.guardianMessages || {}).filter(function(m){ return gmDirection(m)==="admin"; });
+  var seenIds = {};
+  var list = guardianMessagesToArray(D.guardianMessages || {}).filter(function(m){
+    if(gmDirection(m)!=="admin" || seenIds[m.id]) return false;
+    seenIds[m.id] = true; return true;
+  });
   html += '<h3 style="margin:4px 0 10px">পাঠানো সব বার্তা ('+bnNum(list.length)+')</h3>';
-  if(!list.length) html += '<div class="card empty">এখনো কোনো শিক্ষার্থীকে বার্তা পাঠানো হয়নি।</div>';
-  else html += list.map(function(m){ return guardianMessageCardHtml(m, true); }).join("");
+  if(!list.length) html += '<div class="wa-thread"><div class="wa-day">এখনো কোনো শিক্ষার্থীকে বার্তা পাঠানো হয়নি</div></div>';
+  else html += '<div class="wa-thread">' + list.map(function(m){
+    return '<div class="wa-day">'+esc(m.studentName||"শিক্ষার্থী")+(m.className?" • "+esc(m.className):"")+'</div>'
+      + guardianChatBubbleHtml(m, true)
+      + '<div style="align-self:flex-end"><button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="guardianmsg" data-id="'+esc(m.id)+'" data-label="এই বার্তাটি মুছে ফেলবেন?">মুছুন</button></div>';
+  }).join("") + '</div>';
   return html;
 }
 
@@ -13298,12 +13369,10 @@ document.addEventListener("submit", function(e){
     var gtext = v("text");
     if(!gtext){ toast("বার্তা লিখুন"); return; }
     var gm = { id:uid(), studentId:st.id, studentName:st.name, className:st.className||"", roll:st.roll||"", guardianPhone:gph, text:gtext, sender:(currentAdmin() ? currentAdmin().name : "অ্যাডমিন"), direction:"admin", createdAt:new Date().toISOString(), read:false };
-    if(!D.guardianMessages || typeof D.guardianMessages !== "object") D.guardianMessages = {};
-    if(!D.guardianMessages[gph] || typeof D.guardianMessages[gph] !== "object") D.guardianMessages[gph] = {};
-    D.guardianMessages[gph][gm.id] = gm;
     ui.gmLastSent = { phone:gph, studentName:st.name };
     notifyStudentForStudent(st, [gph], "📩 স্কুল থেকে বার্তা", "অ্যাডমিন বার্তা পাঠিয়েছেন — অ্যাপ খুলে দেখুন");
-    render(); toastAfter([save(), pushGuardianMessageToPrivate(gm)], "বার্তা পাঠানো হয়েছে — শুধু ওই শিক্ষার্থী দেখতে পাবেন");
+    var gmJobs = putAdminMessageEverywhere(gm, adminMessagePhones(st, [gph]));
+    render(); toastAfter([save()].concat(gmJobs), "বার্তা পাঠানো হয়েছে — শুধু ওই শিক্ষার্থী দেখতে পাবেন");
   }
   else if(kind==="guardian-link"){
     /* Admin → শিক্ষার্থীগণ: link one guardian account's phone to a
@@ -13429,12 +13498,10 @@ document.addEventListener("submit", function(e){
     if(!rlast){ toast("শিক্ষার্থী পাওয়া যায়নি"); return; }
     var rst = findStudent(rlast.studentId) || { id:rlast.studentId, name:rlast.studentName, className:rlast.className, roll:rlast.roll };
     var rm = { id:uid(), studentId:rst.id, studentName:rst.name, className:rst.className||"", roll:rst.roll||"", guardianPhone:tph, text:rtext, sender:(currentAdmin() ? currentAdmin().name : "অ্যাডমিন"), direction:"admin", createdAt:new Date().toISOString(), read:false };
-    if(!D.guardianMessages || typeof D.guardianMessages !== "object") D.guardianMessages = {};
-    if(!D.guardianMessages[tph] || typeof D.guardianMessages[tph] !== "object") D.guardianMessages[tph] = {};
-    D.guardianMessages[tph][rm.id] = rm;
     ui.gmLastSent = { phone:tph, studentName:rst.name };
     notifyStudentForStudent(findStudent(rlast.studentId), [tph], "📩 স্কুল থেকে বার্তা", "অ্যাডমিন উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
-    render(); toastAfter([save(), pushGuardianMessageToPrivate(rm)], "উত্তর পাঠানো হয়েছে — শুধু ওই শিক্ষার্থী দেখতে পাবেন");
+    var rmJobs = putAdminMessageEverywhere(rm, adminMessagePhones(findStudent(rlast.studentId), [tph]));
+    render(); toastAfter([save()].concat(rmJobs), "উত্তর পাঠানো হয়েছে — শুধু ওই শিক্ষার্থী দেখতে পাবেন");
   }
   else if(kind==="teacher"){
     if(photoDecoding["teacher"]){ toast("ছবি তৈরি হচ্ছে — একটু অপেক্ষা করুন"); return; }
