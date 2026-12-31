@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#cdeeda" />
-<meta name="app-version" content="20270101-0130-review-speed" />
+<meta name="app-version" content="20270101-0145-resultpush" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1831,6 +1831,63 @@ function pushAttendanceNotifications(prevRec, rec, cls, dateStr){
   }
   return batch(0).then(function(r){
     toast("হাজিরার নোটিফিকেশন পাঠানো হয়েছে "+bnNum(r.sent)+"টি ফোনে"
+      + (r.failed ? " ("+bnNum(r.failed)+"টি যায়নি)" : ""));
+    return r;
+  });
+}
+/* Result push (1 Jan, user approved): publishing a result NEVER
+   called sendPush, so families got no notification. Now every NEW
+   or CHANGED result (admin or teacher) pushes instantly, with
+   sound, to that one student's family only — same targeting as
+   attendance (all linked numbers + guardian account phone,
+   deduped). Saving the identical result again sends nothing. */
+function resultPushSig(rec){
+  return JSON.stringify([
+    String(rec.studentId), String(rec.exam||""), Number(rec.marks)||0,
+    Number(rec.total)||0, String(rec.grade||""), String(rec.className||""),
+    rec.subjects||[],
+    (rec.files||[]).map(function(f){ f=String(f||""); return f.length+":"+f.slice(0,64)+":"+f.slice(-64); })
+  ]);
+}
+function resultIsDuplicate(rec){
+  var sig = resultPushSig(rec);
+  return (D.results||[]).some(function(r){
+    return r && String(r.id)!==String(rec.id) && resultPushSig(r)===sig;
+  });
+}
+function resultPushJobs(rec, st, isDuplicate){
+  var jobs = [];
+  if(!rec || !st || isDuplicate) return jobs;
+  var body = String(st.name||rec.studentName||"শিক্ষার্থী")
+    + " ("+classSecLabel(rec.className||st.className, st.section)
+    + (String(st.roll===null||st.roll===undefined?"":st.roll).trim()!=="" ? ", রোল "+bnNum(Number(st.roll)||st.roll) : "")
+    + ")"
+    + (rec.exam ? " — "+rec.exam : "")
+    + " — অ্যাপ খুলে রেজাল্ট দেখুন";
+  attendanceFamilyPhones(st).forEach(function(ph){
+    jobs.push({ phone:ph, title:"📊 নতুন রেজাল্ট প্রকাশিত হয়েছে", body:body, studentId:String(st.id) });
+  });
+  return jobs;
+}
+function pushResultNotification(rec, st, isDuplicate){
+  if(isDuplicate) return Promise.resolve({ sent:0, failed:0, total:0 });
+  var jobs = resultPushJobs(rec, st, false);
+  if(!jobs.length){
+    toast("রেজাল্ট প্রকাশ হয়েছে, কিন্তু নোটিফিকেশন পাঠানোর মতো কোনো ফোন নম্বর পাওয়া যায়নি");
+    return Promise.resolve({ sent:0, failed:0, total:0 });
+  }
+  var sent = 0, failed = 0;
+  function batch(i){
+    if(i >= jobs.length) return Promise.resolve({ sent:sent, failed:failed, total:jobs.length });
+    return Promise.all(jobs.slice(i, i+20).map(function(j){
+      return sendPush("khejur-student-"+j.phone+"-kb7s3", j.title, j.body);
+    })).then(function(rs){
+      rs.forEach(function(r){ if(r && r.ok) sent++; else failed++; });
+      return batch(i+20);
+    });
+  }
+  return batch(0).then(function(r){
+    toast("রেজাল্টের নোটিফিকেশন পাঠানো হয়েছে "+bnNum(r.sent)+"টি ফোনে"
       + (r.failed ? " ("+bnNum(r.failed)+"টি যায়নি)" : ""));
     return r;
   });
@@ -15633,9 +15690,18 @@ document.addEventListener("submit", function(e){
     if(rSubs.subs.length) rRec.subjects = rSubs.subs;
     var rFiles = (ui.pendingResultFiles||[]).filter(Boolean).slice(0, RESULT_FILES_MAX);
     if(rFiles.length) rRec.files = rFiles;
+    var rDup = resultIsDuplicate(rRec);
     D.results.unshift(rRec);
     ui.resultSubjects=[]; ui.pendingResultFiles=[];
-    render(); toastAfter(save(), "রেজাল্ট সংরক্ষণ হয়েছে");
+    render();
+    var rSave = save();
+    toastAfter(rSave, "রেজাল্ট সংরক্ষণ হয়েছে");
+    /* Instant push with sound to the student's family, only once
+       the publish itself is confirmed saved; identical re-save
+       stays silent. */
+    Promise.resolve(rSave).then(function(ok){
+      if(ok) pushResultNotification(rRec, rSt, rDup);
+    });
   }
   else if(kind==="teacher-result"){
     /* Gating: only a logged-in teacher (not an admin) may use this
@@ -15662,10 +15728,18 @@ document.addEventListener("submit", function(e){
     var tRec = { id:uid(), studentId:tSt.id, studentName:tName, roll:tRoll, className:tc, exam:v("exam"), marks:tMarks, total:tTotal, grade:v("grade"), byTeacher:ui.teacherName||"শিক্ষক", createdAt:new Date().toISOString() };
     if(tSubs.subs.length) tRec.subjects = tSubs.subs;
     if(tFiles.length) tRec.files = tFiles;
+    var tDup = resultIsDuplicate(tRec);
     D.results.unshift(tRec);
     ui.pendingResultFiles=[]; ui.teacherResultSubjects=[]; ui.teacherResultDraft=null;
     persistLocal(); render();
-    toastAfter([pushTeacherResultToPrivate(tRec), pushTeacherChildData(tSt.id)], "রেজাল্ট সংরক্ষণ হয়েছে");
+    var tWrites = [pushTeacherResultToPrivate(tRec), pushTeacherChildData(tSt.id)];
+    toastAfter(tWrites, "রেজাল্ট সংরক্ষণ হয়েছে");
+    /* Instant push with sound to the student's family, only once
+       the publish itself is confirmed saved; identical re-save
+       stays silent. */
+    Promise.all(tWrites.map(function(x){ return Promise.resolve(x); })).then(function(rs){
+      if(rs.every(Boolean)) pushResultNotification(tRec, tSt, tDup);
+    });
   }
   else if(kind==="fee"){
     var fSt = findStudent(v("studentId"));
