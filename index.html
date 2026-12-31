@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-1930-studentpush" />
+<meta name="app-version" content="20261231-1945-complaintphone" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -3360,7 +3360,7 @@ function shareEntryLink(){
    versionCode/versionName here and the notice appears for everyone
    automatically on the next web deploy. */
 var APK_UPDATE_SEEN_KEY = "school-apk-update-seen";
-var LATEST_APK = {versionCode: 18, versionName: "1.0.17", url: DEFAULT_APK_LINK};
+var LATEST_APK = {versionCode: 19, versionName: "1.0.18", url: DEFAULT_APK_LINK};
 function apkUpdateUnseen(){
   try{ return localStorage.getItem(APK_UPDATE_SEEN_KEY) !== LATEST_APK.versionName; }catch(e){ return true; }
 }
@@ -7666,8 +7666,9 @@ function fetchOwnComplaintReplies(){
             // Deleted by the admin — drop it from this phone's list too.
             D.complaints = D.complaints.filter(function(x){ return x.id !== c.id; });
             changed = true;
-          } else if(srv && (srv.reply || "") !== (c.reply || "")){
+          } else if(srv && ((srv.reply || "") !== (c.reply || "") || (srv.phone || "") !== (c.phone || ""))){
             c.reply = srv.reply || ""; c.repliedAt = srv.repliedAt || "";
+            if(srv.phone) c.phone = srv.phone;
             changed = true;
           }
         }).catch(function(){});
@@ -8213,7 +8214,9 @@ function complaintsHtml(){
   html += '<section class="card"><h2 class="sec-title" style="font-size:15px">'+icon("plus")+' অভিযোগ লিখুন</h2>'
     + '<form data-form="complaint">'
     + '<label class="f"><span>আপনার নাম</span><input type="text" name="name" required placeholder="যেমন: মোঃ আব্দুল্লাহ" aria-label="আপনার নাম" /></label>'
-    + '<label class="f"><span>মোবাইল নম্বর (না দিলেও চলবে)</span><input type="tel" name="phone" placeholder="01…" aria-label="মোবাইল নম্বর" /></label>'
+    + (isGuardian() && guardianPhone
+        ? '<label class="f"><span>মোবাইল নম্বর (আপনার লগইন নম্বর — উত্তর এই নম্বরেই আসবে)</span><input type="tel" name="phone" value="'+esc(normPhone(guardianPhone))+'" readonly aria-label="মোবাইল নম্বর" /></label>'
+        : '<label class="f"><span>মোবাইল নম্বর (উত্তর পেতে লগইন নম্বরটাই দিন)</span><input type="tel" name="phone" placeholder="01…" aria-label="মোবাইল নম্বর" /></label>')
     + '<label class="f"><span>আপনার ক্লাস</span><select name="className" aria-label="আপনার ক্লাস"><option value="">সাধারণ অভিযোগ</option>'
     + D.classes.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+"</option>"; }).join("") + "</select></label>"
     + '<label class="f"><span>আপনার অভিযোগ</span><textarea name="text" required placeholder="সমস্যাটা বিস্তারিত লিখুন…" aria-label="আপনার অভিযোগ"></textarea></label>'
@@ -13130,10 +13133,14 @@ document.addEventListener("submit", function(e){
        phone only — the question and the answer never reach
        Firebase, the admin never sees them and nothing buzzes.
        Only a question with NO match goes to the admin below. */
-    var botAns = helpBotFindAnswer(ctext);
+    /* Writing "অ্যাডমিন" anywhere means "send this to the admin" —
+       the bot must never swallow it (students read a bot answer as
+       "বার্তা কাজ করে না" because the admin never saw it). */
+    var botAns = ctext.indexOf("অ্যাডমিন") >= 0 ? "" : helpBotFindAnswer(ctext);
     if(botAns){
-      helpBotAddLocal(ctext, botAns);
+      helpBotAddLocal(ctext, botAns + "\n\nঅ্যাডমিনকে সরাসরি পাঠাতে চাইলে লেখার মধ্যে 'অ্যাডমিন' শব্দটা লিখে আবার পাঠান — তাহলে বার্তাটা অ্যাডমিনের কাছেই যাবে।");
       render();
+      toast("সাহায্য বট উত্তর দিয়েছে — অ্যাডমিনকে পাঠাতে 'অ্যাডমিন' লিখে আবার পাঠান");
       return;
     }
     var cph = normPhone(guardianPhone);
@@ -13145,7 +13152,13 @@ document.addEventListener("submit", function(e){
       cst = findStudent(lm0.studentId) || { id:lm0.studentId, name:lm0.studentName, className:lm0.className, roll:lm0.roll };
     }
     if(!cst){ var ckids = myChildren(); if(ckids.length) cst = ckids[0]; }
-    if(!cst){ toast("শিক্ষার্থীর তথ্য লোড হচ্ছে — একটু পরে আবার চেষ্টা করুন"); return; }
+    if(!cst){
+      /* New/pending account not linked to a student record yet:
+         the বার্তা must still reach the admin (it used to dead-end
+         on "তথ্য লোড হচ্ছে" forever). Send under the profile name. */
+      var prof = {}; try{ prof = myProfileData() || {}; }catch(e){}
+      cst = { id:"", name:prof.name || "নতুন শিক্ষার্থী", className:prof.className || "", roll:prof.roll || "" };
+    }
     var cm = { id:uid(), studentId:cst.id, studentName:cst.name, className:cst.className||"", roll:cst.roll||"", guardianPhone:cph, text:ctext, sender:cph, direction:"guardian", createdAt:new Date().toISOString(), read:false };
     if(!D.guardianMessages || typeof D.guardianMessages !== "object") D.guardianMessages = {};
     if(!D.guardianMessages[cph] || typeof D.guardianMessages[cph] !== "object") D.guardianMessages[cph] = {};
@@ -13398,14 +13411,21 @@ document.addEventListener("submit", function(e){
       "আপনার মতামত প্রকাশ হয়েছে — সবাই এখন দেখতে পাবেন");
   }
   else if(kind==="deletion-request"){
-    var dr = { id:uid(), name:v("name"), phone:v("phone")||"", childName:v("childName"), className:v("className")||"", reason:v("reason"), createdAt:new Date().toISOString() };
+    var dr = { id:uid(), name:v("name"), phone:(isGuardian() && guardianPhone) ? normPhone(guardianPhone) : normPhone(v("phone")||""), childName:v("childName"), className:v("className")||"", reason:v("reason"), createdAt:new Date().toISOString() };
     if(!Array.isArray(D.deletionRequests)) D.deletionRequests = [];
     D.deletionRequests.unshift(dr);
     persistLocal(); render();
     toastAfter(pushDeletionToPrivate(dr), "আপনার অনুরোধ পাঠানো হয়েছে — শুধু অ্যাডমিন দেখতে পাবেন");
   }
   else if(kind==="complaint"){
-    var comp = { id:uid(), name:v("name"), phone:v("phone")||"", className:v("className")||"", text:v("text"), createdAt:new Date().toISOString(), reply:"", repliedAt:"" };
+    /* The server only lets a student read back a complaint whose
+       stored phone EXACTLY matches their login phone (rules v3:
+       auth email beginsWith phone+'@khejur-bag-school.local').
+       A blank/typed-differently number made the admin's reply
+       invisible forever ("অপেক্ষমাণ" on the student phone), so a
+       logged-in student's login number always wins here. */
+    var compPhone = (isGuardian() && guardianPhone) ? normPhone(guardianPhone) : normPhone(v("phone")||"");
+    var comp = { id:uid(), name:v("name"), phone:compPhone, className:v("className")||"", text:v("text"), createdAt:new Date().toISOString(), reply:"", repliedAt:"" };
     D.complaints.unshift(comp);
     // Saved locally on this phone AND written straight to the private
     // node — never through save(), whose public payload must stay
