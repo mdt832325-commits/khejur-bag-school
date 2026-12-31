@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#cdeeda" />
-<meta name="app-version" content="20261231-2615-menufix" />
+<meta name="app-version" content="20261231-2630-attpush" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1750,6 +1750,83 @@ function pushNoticeToAll(notice){
     String(notice.title||"নোটিশ")+" — অ্যাপ খুলে নোটিশটা দেখুন").then(function(r){
     toast("নোটিফিকেশন পাঠানো হয়েছে "+bnNum(r.sent)+"টি ফোনে"
       + (r.failed ? " ("+bnNum(r.failed)+"টি যায়নি)" : ""));
+  });
+}
+/* Attendance push (31 Dec night): publishing attendance NEVER
+   called sendPush, so families got no notification. Now every
+   NEW or CHANGED mark (present/absent/late) pushes instantly,
+   with sound, to that one student's family only — all linked
+   numbers plus the guardian account phone, deduped per student.
+   Re-publishing the same status sends nothing (no spam), and
+   clearing a mark sends nothing either. A whole-class publish
+   still sends each family only its own child's status. */
+function attendanceFamilyPhones(st){
+  var seen = {}, out = [];
+  function add(x){ var n = normPhone(x||""); if(n && n.length>=10 && !seen[n]){ seen[n]=true; out.push(n); } }
+  if(!st) return out;
+  studentGuardianPhones(st).forEach(add);
+  /* Guardian account phone: match the account's declared profile
+     to this record (name + class + roll). Without a roll on the
+     record, accept name+class only when that name is unique in
+     the class, so a push can never land on another family. */
+  var hasRoll = String(st.roll===null||st.roll===undefined?"":st.roll).trim()!=="";
+  var sameName = (D.students||[]).filter(function(x){
+    return x && String(x.className||"")===String(st.className||"")
+      && normalizeStudentName(x.name)===normalizeStudentName(st.name);
+  }).length;
+  (D.guardians||[]).forEach(function(g){
+    if(!g || !g.profileName) return;
+    if(normalizeStudentName(g.profileName)!==normalizeStudentName(st.name)) return;
+    if(String(g.profileClass||"")!==String(st.className||"")) return;
+    if(hasRoll){ if(studentRollMatches(g.profileRoll, st.roll)) add(g.phone); }
+    else if(sameName===1) add(g.phone);
+  });
+  return out;
+}
+function attendancePushJobs(prevRec, rec, cls, dateStr){
+  var titles = { present:"✅ হাজিরা: উপস্থিত", absent:"❌ হাজিরা: অনুপস্থিত", late:"🕐 হাজিরা: দেরিতে এসেছে" };
+  var jobs = [];
+  Object.keys(rec||{}).forEach(function(id){
+    var status = rec[id];
+    if(!titles[status]) return;
+    if(prevRec && prevRec[id]===status) return; /* unchanged — no spam */
+    var st = (D.students||[]).filter(function(x){ return String(x.id)===String(id); })[0] || null;
+    if(!st) return;
+    var body = String(st.name||"শিক্ষার্থী")
+      + " ("+classSecLabel(cls||st.className, st.section)
+      + (String(st.roll===null||st.roll===undefined?"":st.roll).trim()!=="" ? ", রোল "+bnNum(Number(st.roll)||st.roll) : "")
+      + ") — "+fmtDateBn(dateStr);
+    attendanceFamilyPhones(st).forEach(function(ph){
+      jobs.push({ phone:ph, title:titles[status], body:body, studentId:String(id) });
+    });
+  });
+  return jobs;
+}
+function pushAttendanceNotifications(prevRec, rec, cls, dateStr){
+  var jobs = attendancePushJobs(prevRec, rec, cls, dateStr);
+  if(!jobs.length){
+    /* Changed marks exist but no family phone was found — say so;
+       a pure re-publish with no change stays silent. */
+    var changed = Object.keys(rec||{}).some(function(id){
+      return rec[id] && (!prevRec || prevRec[id]!==rec[id]);
+    });
+    if(changed) toast("হাজিরা পাবলিশ হয়েছে, কিন্তু নোটিফিকেশন পাঠানোর মতো কোনো ফোন নম্বর পাওয়া যায়নি");
+    return Promise.resolve({ sent:0, failed:0, total:0 });
+  }
+  var sent = 0, failed = 0;
+  function batch(i){
+    if(i >= jobs.length) return Promise.resolve({ sent:sent, failed:failed, total:jobs.length });
+    return Promise.all(jobs.slice(i, i+20).map(function(j){
+      return sendPush("khejur-student-"+j.phone+"-kb7s3", j.title, j.body);
+    })).then(function(rs){
+      rs.forEach(function(r){ if(r && r.ok) sent++; else failed++; });
+      return batch(i+20);
+    });
+  }
+  return batch(0).then(function(r){
+    toast("হাজিরার নোটিফিকেশন পাঠানো হয়েছে "+bnNum(r.sent)+"টি ফোনে"
+      + (r.failed ? " ("+bnNum(r.failed)+"টি যায়নি)" : ""));
+    return r;
   });
 }
 /* In-app admin alert for new guardian messages + complaints (toast,
@@ -12575,7 +12652,7 @@ function adminAttendanceHtml(){
   }).join("");
   html += '<p class="att-total-line" aria-live="polite">মোট উপস্থিতি: <b>'+bnNum(totalPresent)+' জন</b> / মোট '+bnNum(list.length)+' জন</p>'
     + '<button type="button" class="btn wide" style="margin-top:10px" data-act="att-save">'+icon("check","sm")+" "+esc(cls)+" শ্রেণীর হাজিরা পাবলিশ করুন</button>"
-    + '<p class="dim small" style="text-align:center;margin:8px 0 0">পাবলিশ করলেই এই হাজিরা সব শিক্ষার্থী তাদের হাজিরা পেজে দেখতে পাবেন।</p></section>';
+    + '<p class="dim small" style="text-align:center;margin:8px 0 0">পাবলিশ করলেই এই হাজিরা সব শিক্ষার্থী তাদের হাজিরা পেজে দেখতে পাবেন, আর যাদের হাজিরা নতুন বা বদলেছে তাদের ফোনে আওয়াজসহ নোটিফিকেশন যাবে।</p></section>';
   return html;
 }
 
@@ -14067,6 +14144,10 @@ document.addEventListener("click", function(e){
     }
     var rec={}; Object.keys(ui.attMark).forEach(function(k){ if(ui.attMark[k]) rec[k]=ui.attMark[k]; });
     var presentCount=0; Object.keys(rec).forEach(function(k){ if(rec[k]==="present"||rec[k]==="late") presentCount++; });
+    /* Snapshot the previously published marks BEFORE overwriting,
+       so only new/changed statuses push a notification. */
+    var prevRec={}; var oldRec=(D.attendance && D.attendance[key]) || {};
+    Object.keys(oldRec).forEach(function(k){ prevRec[k]=oldRec[k]; });
     D.attendance[key]=rec;
     /* Who took this attendance (for the student's past-attendance history).
        Kept in a separate map so the published record shape never changes;
@@ -14074,7 +14155,13 @@ document.addEventListener("click", function(e){
     if(!D.attendanceBy) D.attendanceBy={};
     var markerName = isAdmin() ? ((currentAdmin() && currentAdmin().name) || "অ্যাডমিন") : (ui.teacherName || "শিক্ষক");
     D.attendanceBy[key]={by: markerName};
-    toastAfter(pushAttendanceKey(key), cls+" শ্রেণীর হাজিরা পাবলিশ হয়েছে ("+fmtDateBn(ui.attDate)+") — মোট উপস্থিতি "+bnNum(presentCount)+" জন, সব শিক্ষার্থী এখন দেখতে পাবেন");
+    var attWrite = pushAttendanceKey(key);
+    toastAfter(attWrite, cls+" শ্রেণীর হাজিরা পাবলিশ হয়েছে ("+fmtDateBn(ui.attDate)+") — মোট উপস্থিতি "+bnNum(presentCount)+" জন, সব শিক্ষার্থী এখন দেখতে পাবেন");
+    /* Instant push with sound to each changed student's family,
+       only once the publish itself is confirmed saved. */
+    Promise.resolve(attWrite).then(function(ok){
+      if(ok) pushAttendanceNotifications(prevRec, rec, cls, ui.attDate);
+    });
   }
   else if(act==="att-history-day"){
     /* Jump from a history row to that day's detail view. */
