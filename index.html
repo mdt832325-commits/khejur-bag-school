@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261227-2350-nativecamera" />
+<meta name="app-version" content="20261231-1830-complaintreply" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -13348,8 +13348,10 @@ document.addEventListener("submit", function(e){
   }
   else if(kind==="complaint-reply"){
     var cid = v("id"), creply = v("reply");
-    D.complaints.forEach(function(c){ if(c.id===cid){ c.reply = creply; c.repliedAt = creply ? new Date().toISOString() : ""; } });
-    render(); toastAfter(save(), "উত্তর সংরক্ষণ হয়েছে — শিক্ষার্থী নিজের অভিযোগে উত্তরটা দেখতে পাবেন");
+    var compFound = null;
+    D.complaints.forEach(function(c){ if(c.id===cid){ c.reply = creply; c.repliedAt = creply ? new Date().toISOString() : ""; compFound = c; } });
+    if(!compFound){ toast("অভিযোগ পাওয়া যায়নি"); return; }
+    render(); toastAfter([save(), pushComplaintToPrivate(compFound)], "উত্তর পাঠানো হয়েছে — শিক্ষার্থী নিজের অভিযোগে উত্তরটা দেখতে পাবেন");
   }
   else if(kind==="teacher-message"){
     if(!isAdmin()){ toast("শুধু অ্যাডমিন শিক্ষক বার্তা পাঠাতে পারেন"); return; }
