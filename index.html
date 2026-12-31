@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2100-pushsound" />
+<meta name="app-version" content="20261231-2130-complaintkey" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -1583,7 +1583,16 @@ function privateData(src){
   });
   (src.students||[]).forEach(function(s){ var phs = studentGuardianPhones(s); if(phs.length) phones["s_"+s.id] = phs; });
   (src.teachers||[]).forEach(function(t){ if(t.phone) phones["t_"+t.id] = t.phone; });
-  return { admins: src.admins, guardians: src.guardians || [], adminUids: src.adminUids || {}, phones: phones, complaints: src.complaints || [], deletionRequests: src.deletionRequests || [], results: src.results || [], fees: src.fees || [], teacherMessages: src.teacherMessages || [], guardianMessages: src.guardianMessages || {}, calls: src.calls || {}, teacherAttendance: src.teacherAttendance || {}, teacherLeaves: src.teacherLeaves || [], cctvLink: src.cctvLink || "", quizAttempts: src.quizAttempts || [], studentPrivate: studentPrivate };
+  /* Complaints/deletionRequests MUST stay id-keyed objects on the
+     server: students read private/complaints/<id> to pick up the
+     admin reply. Serialising them as an ARRAY made Firebase store
+     numeric keys (0,1,2...), destroying the <id> key on every admin
+     save() — the student read then hit rules-denied forever and the
+     reply stayed "অপেক্ষমাণ" (31 Dec, root cause). */
+  var complaintsObj = {}, deletionObj = {};
+  (src.complaints||[]).forEach(function(c){ if(c && c.id) complaintsObj[c.id] = c; });
+  (src.deletionRequests||[]).forEach(function(r){ if(r && r.id) deletionObj[r.id] = r; });
+  return { admins: src.admins, guardians: src.guardians || [], adminUids: src.adminUids || {}, phones: phones, complaints: complaintsObj, deletionRequests: deletionObj, results: src.results || [], fees: src.fees || [], teacherMessages: src.teacherMessages || [], guardianMessages: src.guardianMessages || {}, calls: src.calls || {}, teacherAttendance: src.teacherAttendance || {}, teacherLeaves: src.teacherLeaves || [], cctvLink: src.cctvLink || "", quizAttempts: src.quizAttempts || [], studentPrivate: studentPrivate };
 }
 /* Complaints come back from Firebase either as an array or as an
    object (guardian phones write single children by id) — normalize. */
@@ -1759,8 +1768,11 @@ function mergeFreshData(freshPub, freshPriv){
   }
   if(freshPriv && isAdmin() && privLoaded){
     var bv = lastKnownPrivate || {};
-    ["results","fees","complaints","deletionRequests","teacherMessages","teacherLeaves","quizAttempts","guardians","admins"].forEach(function(c){
+    ["results","fees","teacherMessages","teacherLeaves","quizAttempts","guardians","admins"].forEach(function(c){
       D[c] = mergeCollection(D[c], freshPriv[c], bv[c], []);
+    });
+    ["complaints","deletionRequests"].forEach(function(c){
+      D[c] = mergeCollection(D[c], complaintsToArray(freshPriv[c]), complaintsToArray(bv[c]), []);
     });
     D.guardianMessages = mergeKeyMap(D.guardianMessages, freshPriv.guardianMessages, bv.guardianMessages);
     D.calls = mergeKeyMap(D.calls, freshPriv.calls, bv.calls);
@@ -8261,6 +8273,7 @@ function complaintsHtml(){
     + D.classes.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+"</option>"; }).join("") + "</select></label>"
     + '<label class="f"><span>আপনার অভিযোগ</span><textarea name="text" required placeholder="সমস্যাটা বিস্তারিত লিখুন…" aria-label="আপনার অভিযোগ"></textarea></label>'
     + '<button type="submit" class="btn wide">অভিযোগ পাঠান</button></form></section>';
+  if(typeof fbAuthUser!=="undefined" && !fbAuthUser) html += '<div class="card empty" style="border:2px solid var(--danger)">⚠️ উত্তর দেখতে শিক্ষার্থী হিসেবে আবার লগইন করুন — লগইন ছাড়া সার্ভার উত্তর দেবে না।</div>';
   html += '<h2 class="sec-title" style="font-size:15px">'+icon("inbox")+' এই ফোন থেকে পাঠানো অভিযোগ</h2>';
   var myComplaints = complaintsToArray(D.complaints).filter(function(c){ return !myDeletedComplaintIds().includes(String(c.id)); });
   if(!myComplaints.length){
@@ -13525,7 +13538,7 @@ document.addEventListener("submit", function(e){
     D.complaints.forEach(function(c){ if(c.id===cid){ c.reply = creply; c.repliedAt = creply ? new Date().toISOString() : ""; compFound = c; } });
     if(!compFound){ toast("অভিযোগ পাওয়া যায়নি"); return; }
     if(creply && compFound.phone) notifyStudentPush(compFound.phone, "📩 অভিযোগের উত্তর", "অ্যাডমিন আপনার অভিযোগের উত্তর দিয়েছেন — অ্যাপ খুলে দেখুন");
-    render(); toastAfter([save(), pushComplaintToPrivate(compFound)], "উত্তর পাঠানো হয়েছে — শিক্ষার্থী নিজের অভিযোগে উত্তরটা দেখতে পাবেন");
+    persistLocal(); render(); toastAfter(pushComplaintToPrivate(compFound), "উত্তর পাঠানো হয়েছে — শিক্ষার্থী নিজের অভিযোগে উত্তরটা দেখতে পাবেন");
   }
   else if(kind==="teacher-message"){
     if(!isAdmin()){ toast("শুধু অ্যাডমিন শিক্ষক বার্তা পাঠাতে পারেন"); return; }
