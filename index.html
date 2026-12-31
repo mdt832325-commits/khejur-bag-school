@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-2445-teacherprofile" />
+<meta name="app-version" content="20261231-2500-section" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -957,8 +957,8 @@ function noticePushRecipients(notice){
       });
     }
   } else if(tg.type==="class"){
-    (D.students||[]).forEach(function(x){ if(x && x.className===tg.className) addStudent(x); });
-    (D.guardians||[]).forEach(function(g){ if(g && String(g.profileClass||"")===tg.className) add(g.phone); });
+    (D.students||[]).forEach(function(x){ if(x && x.className===tg.className && secMatch(x.section, tg.section)) addStudent(x); });
+    (D.guardians||[]).forEach(function(g){ if(g && String(g.profileClass||"")===tg.className && secMatch(g.profileSection, tg.section)) add(g.phone); });
     teacherPushPhones().forEach(add);
   } else {
     (D.guardians||[]).forEach(function(g){ if(g) add(g.phone); });
@@ -988,18 +988,18 @@ function broadcastPush(phones, title, body){
    that class's families only (linked numbers + guardian accounts
    whose profile class matches — the unlinked student included),
    deduped, same topic/broadcast as notices. */
-function homeworkPushRecipients(className){
+function homeworkPushRecipients(className, section){
   var seen = {}, out = [];
   function add(x){ var n = normPhone(x||""); if(n && n.length>=10 && !seen[n]){ seen[n]=true; out.push(n); } }
-  (D.students||[]).forEach(function(x){ if(x && x.className===className) studentGuardianPhones(x).forEach(add); });
-  (D.guardians||[]).forEach(function(g){ if(g && String(g.profileClass||"")===String(className||"")) add(g.phone); });
+  (D.students||[]).forEach(function(x){ if(x && x.className===className && secMatch(x.section, section)) studentGuardianPhones(x).forEach(add); });
+  (D.guardians||[]).forEach(function(g){ if(g && String(g.profileClass||"")===String(className||"") && secMatch(g.profileSection, section)) add(g.phone); });
   return out;
 }
 function pushHomeworkToClass(hw){
-  var phones = homeworkPushRecipients(hw.className);
+  var phones = homeworkPushRecipients(hw.className, hw.section);
   if(!phones.length) return;
   broadcastPush(phones, "📚 নতুন হোমওয়ার্ক",
-    (hw.subject?hw.subject+" — ":"")+hw.className+" শ্রেণীর হোমওয়ার্ক দেওয়া হয়েছে"+(hw.dueDate?", জমা: "+fmtDateBn(hw.dueDate):"")+" — অ্যাপ খুলে দেখুন").then(function(r){
+    (hw.subject?hw.subject+" — ":"")+classSecLabel(hw.className, hw.section)+" হোমওয়ার্ক দেওয়া হয়েছে"+(hw.dueDate?", জমা: "+fmtDateBn(hw.dueDate):"")+" — অ্যাপ খুলে দেখুন").then(function(r){
     toast("হোমওয়ার্কের নোটিফিকেশন পাঠানো হয়েছে "+bnNum(r.sent)+"টি ফোনে"
       + (r.failed ? " ("+bnNum(r.failed)+"টি যায়নি)" : ""));
   });
@@ -3040,7 +3040,7 @@ function registerTeacherUid(){
   var _write = function(_prev){
     _prev = _prev || {};
     var payload={ phone: teacherPhone, at:new Date().toISOString() };
-    if(_prev.claimedClass){ payload.claimedClass=_prev.claimedClass; payload.claimedAt=_prev.claimedAt||""; payload.teacherName=_prev.teacherName||""; }
+    if(_prev.claimedClass){ payload.claimedClass=_prev.claimedClass; payload.claimedSection=secNorm(_prev.claimedSection); payload.claimedAt=_prev.claimedAt||""; payload.teacherName=_prev.teacherName||""; }
     if(_prev.photo) payload.photo=_prev.photo;
     if(fbRoot && !restMode){ try{ fbRoot.child("teacherUids").child(fbAuthUser.uid).set(payload).catch(function(){}); }catch(e){} }
     else if(restMode && fbDbUrl){ restPut("teacherUids/" + fbAuthUser.uid, payload).catch(function(){}); }
@@ -3194,7 +3194,7 @@ function adminApprovalsHtml(){
     return '<div class="list-row" style="align-items:center">'
       + (safeImg(photo) ? '<img src="'+safeImg(photo)+'" alt="" style="width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none" />'
                         : '<span class="avatar-fallback" style="width:48px;height:48px;flex:none">'+icon("grad")+'</span>')
-      + '<div class="grow"><b>'+esc(st.name)+'</b><small>'+esc(st.className)+(st.section?" • "+esc(st.section):"")+' • রোল: '+esc(bnNum(Number(st.roll)||st.roll))
+      + '<div class="grow"><b>'+esc(st.name)+'</b><small>'+esc(classSecLabel(st.className, st.section))+' • রোল: '+esc(bnNum(Number(st.roll)||st.roll))
       + (phone ? ' • 📱 '+esc(phone) : ' • ফোন পাওয়া যায়নি')
       + (st.registeredAt ? ' • '+fmtDateBn(st.registeredAt) : '')+'</small></div>'
       + '<button type="button" class="mini-btn" data-act="approval-accept" data-id="'+esc(st.id)+'">✅ অ্যাকসেপ্ট</button>'
@@ -3272,16 +3272,16 @@ function noticeTarget(n){
   var t = String(n.targetType||"");
   if(t==="class" || t==="student"){
     var st = t==="student" ? (((D && D.students) || []).filter(function(s){ return s.id===n.targetStudentId; })[0] || null) : null;
-    return { type:t, className:String(n.targetClass||""), studentId:String(n.targetStudentId||""),
+    return { type:t, className:String(n.targetClass||""), section:secNorm(n.targetSection), studentId:String(n.targetStudentId||""),
       studentName: st ? st.name : String(n.targetStudentName||""), studentRoll: st ? st.roll : n.targetStudentRoll };
   }
   var aud = String(n.audience||"");
-  if(aud && aud!=="সবার জন্য") return { type:"class", className:aud, studentId:"", studentName:"", studentRoll:"" };
-  return { type:"all", className:"", studentId:"", studentName:"", studentRoll:"" };
+  if(aud && aud!=="সবার জন্য") return { type:"class", className:aud, section:"", studentId:"", studentName:"", studentRoll:"" };
+  return { type:"all", className:"", section:"", studentId:"", studentName:"", studentRoll:"" };
 }
 function noticeTargetLabel(n){
   var tg = noticeTarget(n);
-  if(tg.type==="class") return "ক্লাস: "+tg.className;
+  if(tg.type==="class") return "ক্লাস: "+classSecLabel(tg.className, tg.section);
   if(tg.type==="student") return "ছাত্র: "+tg.studentName+", রোল "+bnNum(Number(tg.studentRoll)||tg.studentRoll);
   return "সবাই";
 }
@@ -3295,7 +3295,17 @@ function canSeeNotice(n){
   if(tg.type==="class" && typeof isTeacher==="function" && isTeacher()) return true;
   if(!guardianPhone) return false;
   var kids = myChildren();
-  if(tg.type==="class") return kids.some(function(s){ return s.className===tg.className; });
+  if(tg.type==="class"){
+    if(kids.some(function(s){ return s.className===tg.className && secMatch(s.section, tg.section); })) return true;
+    /* Unlinked student: their own declared class+section (same
+       fallback homework uses) — never another class/section. */
+    try{
+      var acc = guardianByPhone(guardianPhone);
+      var pc = String((acc && acc.profileClass) || (typeof myProfileData==="function" ? (myProfileData().className||"") : ""));
+      if(pc && pc===tg.className) return secMatch(mySectionForClass(tg.className) || (acc && acc.profileSection), tg.section);
+    }catch(e){}
+    return false;
+  }
   if(tg.type==="student") return kids.some(function(s){ return s.id===tg.studentId; });
   return false;
 }
@@ -3492,7 +3502,7 @@ function syncTeacherProfiles(){
   (D.teachers||[]).forEach(function(t){
     var ph = normPhone(t.phone||"");
     if(!ph) return;
-    var prof = { phone:ph, teacherId:t.id, name:t.name||"শিক্ষক", classTaken:t.classTaken||"", classes:teacherClassesOf(t), subjects:teacherSubjectsOf(t), claimedClass:t.claimedClass||"", photo:t.photo||"" };
+    var prof = { phone:ph, teacherId:t.id, name:t.name||"শিক্ষক", classTaken:t.classTaken||"", classes:teacherClassesOf(t), subjects:teacherSubjectsOf(t), claimedClass:t.claimedClass||"", claimedSection:secNorm(t.claimedSection), photo:t.photo||"" };
     var sig = ""; try{ sig = stableSig(prof); }catch(e){}
     if(teacherProfileSigs[ph]===sig) return; teacherProfileSigs[ph] = sig;
     if(restMode && fbDbUrl){ restPut("teacherProfiles/"+ph, prof).catch(function(){}); }
@@ -6995,7 +7005,7 @@ var ui = {
   teacherMode:"login", quizEditing:false, quizPlayId:null, quizIdx:0, quizAnswers:[], quizDone:null,
   dqStudentId:"", dqClass:"সব ক্লাস", dqIdx:0, dqAnswers:[], dqPicked:null, dqDone:null, dqWheel:null, dqWheelPts:null, dqPlaying:false, dqPopup:null, dqDeck:null, dqSessionScore:0, dqSessionCount:0,
   editNoticeId:null, editStudentId:null, editTeacherId:null,
-  noticeTargetType:null, noticeTargetClass:"", noticeTargetStudentId:"", noticeEditFor:null,
+  noticeTargetType:null, noticeTargetClass:"", noticeTargetSection:"", noticeTargetStudentId:"", noticeEditFor:null,
   pendingStudentPhoto:"", pendingTeacherPhoto:"", pendingFounderPhoto:"", pendingLogo:"",
   confirmDelete:null, copied:false
 };
@@ -7431,7 +7441,7 @@ function photoStripHtml(s){
   if(s.founderPhoto) items.push({img:s.founderPhoto, name:s.founderName||"প্রতিষ্ঠাতা", sub:s.founderTitle||"প্রতিষ্ঠাতা"});
   D.teachers.forEach(function(t){ if(t.photo) items.push({img:t.photo, name:t.name, sub:teacherListSubHtml(t)}); });
   ((isGuardian() && !isAdmin() && !isTeacher()) ? myChildren()
-    : ((isTeacher() && !isAdmin()) ? D.students.filter(function(x){ var _cc=ctMyClass(); return _cc && x.className===_cc; }) : D.students))
+    : ((isTeacher() && !isAdmin()) ? D.students.filter(function(x){ return ctStudentVisible(x); }) : D.students))
     .forEach(function(st){ if(st.photo) items.push({img:st.photo, name:st.name, sub:"শিক্ষার্থী"}); });
   if(!items.length) return "";
   var one = items.map(function(it){
@@ -7597,12 +7607,13 @@ function studentsHtml(){
   /* A logged-in student sees ONLY their own record here — other
      students' names/photos/rolls are not listed at all (admins and
      teachers keep the full class list). */
-  var _ctCls = (isTeacher() && !isAdmin()) ? ctMyClass() : "";
+  var _ctClaim = (isTeacher() && !isAdmin()) ? ctMyClaim() : null;
+  var _ctCls = _ctClaim ? _ctClaim.className : "";
   var pool = (isGuardian() && !isAdmin() && !isTeacher()) ? myChildren()
-    : ((isTeacher() && !isAdmin()) ? D.students.filter(function(x){ return _ctCls && x.className===_ctCls; }) : D.students);
+    : ((isTeacher() && !isAdmin()) ? D.students.filter(function(x){ return ctStudentVisible(x); }) : D.students);
   if(isTeacher() && !isAdmin()) html += ctClaimCardHtml();
   if(isTeacher() && !isAdmin() && _ctCls)
-    html += '<p class="dim small" style="margin:0 0 10px">শুধু আপনার ক্লাস (<b>'+esc(_ctCls)+' শ্রেণী</b>) এর শিক্ষার্থীরা দেখা যাচ্ছে — অন্য ক্লাসের শিক্ষার্থী এখানে আসে না।</p>';
+    html += '<p class="dim small" style="margin:0 0 10px">শুধু আপনার ক্লাস (<b>'+esc(classSecLabel(_ctCls, _ctClaim.section))+'</b>) এর শিক্ষার্থীরা দেখা যাচ্ছে — অন্য ক্লাস/শাখার শিক্ষার্থী এখানে আসে না।</p>';
   if(isGuardian() && !isAdmin() && !isTeacher())
     html += '<p class="dim small" style="margin:0 0 10px">শুধু আপনার নিজের তথ্য দেখা যাচ্ছে — অন্য শিক্ষার্থীর তথ্য এখানে আসে না।</p>';
   var list = pool.filter(function(x){
@@ -7618,7 +7629,7 @@ function studentsHtml(){
   html += list.map(function(x){
     return '<button type="button" class="person" data-act="student-open" data-id="'+esc(x.id)+'\">'
       + (safeImg(x.photo)?'<img src="'+safeImg(x.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("grad")+"</span>")
-      + "<span><b>"+esc(x.name)+"</b><small>রোল: "+esc(bnNum(Number(x.roll)||x.roll))+"</small></span>"
+      + "<span><b>"+esc(x.name)+"</b><small>"+esc(classSecLabel(x.className, x.section))+" • রোল: "+esc(bnNum(Number(x.roll)||x.roll))+"</small></span>"
       + '<span class="chev">'+icon("chev")+"</span></button>";
   }).join("");
   return html;
@@ -7633,8 +7644,7 @@ function studentsHtml(){
    exactly their current behaviour (unchanged). */
 function studentDetailLocked(st){
   if(isTeacher() && !isAdmin()){
-    var _c = ctMyClass();
-    return !_c || !st || st.className !== _c;
+    return !ctStudentVisible(st);
   }
   if(!isGuardian()) return false;
   return !isMyChild(st);
@@ -7746,6 +7756,7 @@ function myProfileEditFormHtml(prof, classes, submitLabel){
     + classes.map(function(c){ return "<option"+(prof.className===c?" selected":"")+">"+esc(c)+"</option>"; }).join("")
     + '</select></label>'
     + '<label class="f"><span>রোল</span><input type="text" name="roll" inputmode="numeric" required value="'+esc(prof.roll||"")+'" placeholder="যেমন: ৫" /></label>'
+    + '<label class="f"><span>শাখা (ঐচ্ছিক)</span>' + sectionSelectHtml("section", prof.section||"", "শাখা ঠিক হয়নি") + '</label>'
     + '<label class="f"><span>ইমেইল (ঐচ্ছিক)</span><input type="email" name="email" value="'+esc(prof.email||"")+'" placeholder="যেমন: name@gmail.com" /></label>'
     + '<div class="row-btns" style="margin-top:10px"><button type="submit" class="btn gold">'+submitLabel+'</button></div>'
     + '</form>';
@@ -7784,7 +7795,7 @@ function studentProfileCardHtml(st, myFees, myRes, childLoading){
     + '<div class="pid-top">'
     + (safeImg(st.photo) ? '<img class="pid-photo" src="'+safeImg(st.photo)+'" alt="আমার ছবি" />' : '<div class="pid-photo-fallback">🎓</div>')
     + '<div style="min-width:0"><span class="pid-id">আইডি: '+esc(studentDisplayId(st))+'</span><h3>'+esc(dName)+'</h3>'
-    + '<div style="opacity:.92;font-size:14px">'+esc(dClass)+(st.section?" • "+esc(st.section):"")+' • রোল: '+esc(bnNum(Number(dRoll)||dRoll))+'</div>'
+    + '<div style="opacity:.92;font-size:14px">'+esc(classSecLabel(dClass, _prof.section||st.section))+' • রোল: '+esc(bnNum(Number(dRoll)||dRoll))+'</div>'
     + '<div>'+accountStatusBadgeHtml(st)+'</div></div></div>'
     + '<div class="profile-rows">'
     + row("🔐 অ্যাকাউন্টের অবস্থা", accountStatusBadgeHtml(st))
@@ -7792,7 +7803,7 @@ function studentProfileCardHtml(st, myFees, myRes, childLoading){
     + row("👤 নাম", esc(dName))
     + row("🏫 শ্রেণী", esc(dClass))
     + (_prof.email ? row("✉️ ইমেইল", esc(_prof.email)) : "")
-    + (st.section ? row("📚 শাখা/বিভাগ", esc(st.section)) : "")
+    + ((_prof.section||st.section) ? row("📚 শাখা", esc(secLabel(_prof.section||st.section))) : "")
     + row("🔢 রোল", esc(bnNum(Number(dRoll)||dRoll)))
     + row("📖 বিষয়সমূহ", subjects.map(function(x){ return '<span class="subj-chip">'+esc(x)+'</span>'; }).join(""))
     + row("💰 মাসিক বেতন", feeHtml)
@@ -7840,7 +7851,7 @@ function studentDetailHtml(st){
   var html = '<button type="button" class="btn ghost small" data-act="'+(ui.tab==="profile"?"profile-back":ui.tab==="mychild"?"mychild-back":"student-back")+'">'+icon("back","sm")+(ui.tab==="profile"?" হোমে ফিরুন":" তালিকায় ফিরুন")+"</button>";
   html += '<div class="founder-card" style="margin-top:12px">'
     + (safeImg(st.photo)?'<img src="'+safeImg(st.photo)+'" alt="শিক্ষার্থীর ছবি" />':'<div class="avatar-fallback">'+icon("grad","lg")+"</div>")
-    + '<div><span class="chip">'+esc(st.className)+'</span><h3>'+esc(st.name)+"</h3><p style='margin:2px 0 0'>রোল: "+esc(bnNum(Number(st.roll)||st.roll))+"</p></div></div>";
+    + '<div><span class="chip">'+esc(classSecLabel(st.className, st.section))+'</span><h3>'+esc(st.name)+"</h3><p style='margin:2px 0 0'>রোল: "+esc(bnNum(Number(st.roll)||st.roll))+"</p></div></div>";
   if(isMyChild(st)){
     html += '<section class="card" style="margin-top:12px"><h2 class="sec-title" style="font-size:15px">'+icon("camera")+' আমার প্রোফাইল ছবি</h2>'
       + '<p class="dim small" style="margin-top:0">নিজের ছবি দিয়ে প্রোফাইল সাজান। ছবি বেছে নিলেই সংরক্ষণ হয়ে যাবে।</p>'
@@ -8141,7 +8152,7 @@ function teachersHtml(s){
       + (safeImg(t.photo)?'<img src="'+safeImg(t.photo)+'" alt="" />':'<span class="avatar-fallback">'+icon("users")+"</span>")
       + "<span><b>"+esc(t.name)+"</b>"
       + (teacherSubjectsOf(t).length?"<small>বিষয়: "+esc(teacherSubjectsOf(t).join(", "))+"</small>":"")
-      + (t.claimedClass?"<small><b>👨‍🏫 "+esc(t.claimedClass)+" শ্রেণির ক্লাস টিচার</b></small>":"")
+      + (t.claimedClass?"<small><b>👨‍🏫 "+esc(ctLabel(t.claimedClass, t.claimedSection))+"</b></small>":"")
       + (teacherClassesOf(t).length?"<small>ক্লাস নেন: "+esc(teacherClassesOf(t).join(", "))+"</small>":"")
       + "</span></div>";
   }).join("");
@@ -8614,6 +8625,75 @@ function teacherMessageCardHtml(m, canDelete){
   }
   return html + "</article>";
 }
+/* ---------------- শাখা / section (ক / খ, 31 Dec night) ----------------
+   ADDITIVE + OPTIONAL: student.section already existed as free text;
+   it now has a ক/খ picker, but any old value (e.g. a বিভাগ name) is
+   kept exactly as stored and still offered in the picker so editing
+   a record can never silently drop it. Empty = unspecified.
+   Matching rule (used everywhere): a section target matches a
+   student whose section is empty OR equal — so old records without
+   a section keep seeing/receiving everything they did before, and
+   only a student WITH the other section is excluded.
+   Class-teacher claims gain claimedSection: "" = whole class (every
+   pre-section claim, unchanged behaviour, blocks the whole class);
+   "ক"/"খ" = that section only, so ক and খ of one class can have
+   different class teachers. No new server nodes/fields that rules
+   would reject: claimedSection rides teacherUids/<uid> (own record),
+   the public teacher record + teacherProfiles (admin-written),
+   homework.section (public/homework) and notice.targetSection
+   (public notices) — rules v4 has no .validate, so no rules change. */
+function secNorm(v){
+  var t = String(v || "").trim().replace(/\s+/g, " ");
+  var m = t.match(/^([কখ])\s*(শাখা)?$/) || t.match(/^শাখা\s*([কখ])$/);
+  return m ? m[1] : "";
+}
+function secLabel(v){
+  var n = secNorm(v);
+  if(n) return n + " শাখা";
+  return String(v || "").trim();
+}
+function secMatch(studentSection, targetSection){
+  var t = secNorm(targetSection);
+  if(!t) return true;
+  var x = secNorm(studentSection);
+  return !x || x === t;
+}
+function classSecLabel(cls, sec){
+  var n = secNorm(sec);
+  return String(cls || "") + " শ্রেণী" + (n ? " • " + n + " শাখা" : (secLabel(sec) ? " • " + secLabel(sec) : ""));
+}
+function ctLabel(cls, sec){
+  var n = secNorm(sec);
+  return String(cls || "") + " শ্রেণির" + (n ? " " + n + " শাখার" : "") + " ক্লাস টিচার";
+}
+/* Section picker. current may be a legacy free-text value: it stays
+   as its own selected option so saving the form preserves it. */
+function sectionSelectHtml(name, current, emptyLabel){
+  var cur = String(current || ""), curNorm = secNorm(cur);
+  var opts = '<option value=""' + (!cur ? " selected" : "") + '>' + esc(emptyLabel || "শাখা ঠিক হয়নি") + '</option>'
+    + ["ক", "খ"].map(function(x){
+        return '<option value="' + x + '"' + (curNorm === x ? " selected" : "") + '>' + x + ' শাখা</option>';
+      }).join("");
+  if(cur && !curNorm) opts += '<option value="' + esc(cur) + '" selected>' + esc(cur) + ' (আগের)</option>';
+  return '<select name="' + esc(name) + '" aria-label="শাখা">' + opts + '</select>';
+}
+/* The logged-in student's own section for a class (record first,
+   then their signup/profile section). "" = unknown. */
+function mySectionForClass(cls){
+  try{
+    var kids = (typeof ownStudentRecords === "function") ? ownStudentRecords() : [];
+    for(var i = 0; i < kids.length; i++)
+      if(kids[i] && kids[i].className === cls && secNorm(kids[i].section)) return secNorm(kids[i].section);
+    var acc = guardianPhone ? guardianByPhone(guardianPhone) : null;
+    if(acc && String(acc.profileClass || "") === String(cls || "") && secNorm(acc.profileSection)) return secNorm(acc.profileSection);
+    if(typeof myProfileData === "function"){
+      var p = myProfileData();
+      if(p && String(p.className || "") === String(cls || "") && secNorm(p.section)) return secNorm(p.section);
+    }
+  }catch(e){}
+  return "";
+}
+
 /* ---------------- ক্লাস টিচার (class teacher ownership, 31 Dec) ----------------
    The teacher who FIRST takes a class is that class's ক্লাস টিচার.
    One class = one class teacher, first claim wins; another teacher
@@ -8637,36 +8717,84 @@ function teacherMessageCardHtml(m, canDelete){
 var ctClaims = null, ctClaimsAt = 0, ctClaimsBusy = false;
 var ctMsgs = {}, ctMsgAt = {}, ctMsgErr = {}, ctProfileAt = 0, ctProfileByClass = {};
 function ctResetMap(){ return (D && D.classTeacherReset) || {}; }
+function ctKey(cls, sec){ return String(cls || "") + "|" + secNorm(sec); }
+function ctConflicts(aCls, aSec, bCls, bSec){
+  if(String(aCls || "") !== String(bCls || "")) return false;
+  var x = secNorm(aSec), y = secNorm(bSec);
+  return !x || !y || x === y; /* whole-class claim conflicts with every section */
+}
 function ctWinners(claims, resets){
-  var win = {};
+  /* First claim wins: claims are taken in claimedAt order and a claim
+     is accepted only if it does not conflict with an accepted one.
+     A pre-section claim (claimedSection "") therefore keeps the
+     whole class exactly as before; ক and খ claims coexist. */
+  var list = [];
   Object.keys(claims || {}).forEach(function(uid){
     var c = claims[uid];
     if(!c || !c.claimedClass || !c.phone) return;
     var ph = normPhone(c.phone), at = String(c.claimedAt || "");
     var reset = resets && resets[ph];
     if(reset && at <= String(reset)) return; /* admin cancelled this claim */
-    var cur = win[c.claimedClass];
-    if(!cur || at < cur.claimedAt)
-      win[c.claimedClass] = { phone:ph, claimedClass:c.claimedClass, claimedAt:at, teacherName:c.teacherName || "", uid:uid, photo:c.photo || "" };
+    list.push({ phone:ph, claimedClass:c.claimedClass, claimedSection:secNorm(c.claimedSection),
+      claimedAt:at, teacherName:c.teacherName || "", uid:uid, photo:c.photo || "" });
+  });
+  list.sort(function(a, b){ return a.claimedAt < b.claimedAt ? -1 : (a.claimedAt > b.claimedAt ? 1 : 0); });
+  var win = {}, taken = [];
+  list.forEach(function(c){
+    var blocked = taken.some(function(t){ return ctConflicts(t.claimedClass, t.claimedSection, c.claimedClass, c.claimedSection); });
+    if(blocked) return;
+    taken.push(c);
+    win[ctKey(c.claimedClass, c.claimedSection)] = c;
   });
   return win;
 }
-function ctMyClass(){
-  if(!isTeacher()) return "";
-  var win = ctWinners(ctClaims, ctResetMap()), found = "";
-  Object.keys(win).forEach(function(cls){ if(win[cls].phone === normPhone(teacherPhone)) found = cls; });
-  if(found) return found;
+function ctMyClaim(){
+  if(!isTeacher()) return null;
+  var win = ctWinners(ctClaims, ctResetMap()), found = null;
+  Object.keys(win).forEach(function(k){ if(win[k].phone === normPhone(teacherPhone)) found = win[k]; });
+  if(found) return { className:found.claimedClass, section:found.claimedSection || "" };
   var t = (D.teachers || []).filter(function(x){ return x.id === ui.teacherId; })[0];
-  return (t && t.claimedClass) ? t.claimedClass : "";
+  if(t && t.claimedClass) return { className:t.claimedClass, section:secNorm(t.claimedSection) };
+  return null;
 }
-function ctTeacherOfClass(cls){
+function ctMyClass(){
+  var c = ctMyClaim();
+  return c ? c.className : "";
+}
+/* A class teacher sees own class+section students; a student with
+   no section set is visible to both section teachers (and to a
+   whole-class teacher, as before). */
+function ctStudentVisible(st){
+  var c = ctMyClaim();
+  if(!c || !st) return false;
+  return st.className === c.className && secMatch(st.section, c.section);
+}
+function ctTeacherOfClass(cls, sec){
   if(!cls) return null;
+  var want = secNorm(sec);
   var win = ctWinners(ctClaims, ctResetMap());
-  if(win[cls]) return win[cls];
-  var t = (D.teachers || []).filter(function(x){ return x.claimedClass === cls; })[0];
-  if(t) return { phone:normPhone(t.phone || ""), teacherName:t.name || "", claimedClass:cls, photo:t.photo || "" };
-  var prof = ctProfileByClass[cls];
-  if(prof) return { phone:normPhone(prof.phone || ""), teacherName:prof.name || "", claimedClass:cls, photo:prof.photo || "" };
+  if(win[ctKey(cls, want)]) return win[ctKey(cls, want)];
+  if(win[ctKey(cls, "")]) return win[ctKey(cls, "")]; /* whole-class claim covers every section */
+  if(!want){
+    /* Student section unknown: any section teacher of this class —
+       earliest claim first (the student is visible to both). */
+    var any = null;
+    Object.keys(win).forEach(function(k){
+      var w = win[k];
+      if(w.claimedClass === cls && (!any || w.claimedAt < any.claimedAt)) any = w;
+    });
+    if(any) return any;
+  }
+  var recs = (D.teachers || []).filter(function(x){ return x.claimedClass === cls; });
+  var t = recs.filter(function(x){ return secNorm(x.claimedSection) === want; })[0]
+       || recs.filter(function(x){ return !secNorm(x.claimedSection); })[0]
+       || (!want ? recs[0] : null);
+  if(t) return { phone:normPhone(t.phone || ""), teacherName:t.name || "", claimedClass:cls,
+    claimedSection:secNorm(t.claimedSection), photo:t.photo || "" };
+  var prof = ctProfileByClass[ctKey(cls, want)] || ctProfileByClass[ctKey(cls, "")]
+          || (!want ? ctProfileByClass[cls] : null);
+  if(prof) return { phone:normPhone(prof.phone || ""), teacherName:prof.name || "", claimedClass:cls,
+    claimedSection:secNorm(prof.claimedSection), photo:prof.photo || "" };
   return null;
 }
 function fetchClassTeacherClaims(force){
@@ -8694,9 +8822,12 @@ function ctAdminMirror(){
   if(!isAdmin() || !privLoaded || !ctClaims) return;
   var win = ctWinners(ctClaims, ctResetMap()), changed = false;
   (D.teachers || []).forEach(function(t){
-    var want = "";
-    Object.keys(win).forEach(function(cls){ if(win[cls].phone === normPhone(t.phone || "")) want = cls; });
+    var want = "", wantSec = "";
+    Object.keys(win).forEach(function(k){
+      if(win[k].phone === normPhone(t.phone || "")){ want = win[k].claimedClass; wantSec = win[k].claimedSection || ""; }
+    });
     if((t.claimedClass || "") !== want){ t.claimedClass = want; changed = true; }
+    if(secNorm(t.claimedSection) !== wantSec){ t.claimedSection = wantSec; changed = true; }
   });
   /* Teacher-set profile photo (teacherUids/<uid>.photo, the only
      node a teacher may write) -> public teacher record, so the
@@ -8709,26 +8840,32 @@ function ctAdminMirror(){
   });
   if(changed){ persistLocal(); save(); }
 }
-function ctClaimClass(cls){
+function ctClaimClass(cls, sec){
   if(!isTeacher()){ toast("শুধু শিক্ষক ক্লাস নিতে পারবেন"); return; }
   if(!cls){ toast("ক্লাস বেছে নিন"); return; }
-  var mine = ctMyClass();
-  if(mine){ toast("আপনি ইতিমধ্যে " + mine + " শ্রেণির ক্লাস টিচার"); return; }
-  var other = ctTeacherOfClass(cls);
+  sec = secNorm(sec);
+  var mine = ctMyClaim();
+  if(mine){ toast("আপনি ইতিমধ্যে " + ctLabel(mine.className, mine.section)); return; }
+  var other = ctTeacherOfClass(cls, sec);
+  if(!sec && !other){
+    /* Whole-class claim while a section claim exists would conflict. */
+    var win0 = ctWinners(ctClaims, ctResetMap());
+    Object.keys(win0).forEach(function(k){ if(win0[k].claimedClass === cls) other = win0[k]; });
+  }
   if(other && other.phone !== normPhone(teacherPhone)){
-    toast(cls + " শ্রেণির ক্লাস টিচার ইতিমধ্যে " + (other.teacherName || "অন্য শিক্ষক") + " — এই ক্লাস আর নেওয়া যাবে না");
+    toast(ctLabel(cls, sec) + " ইতিমধ্যে " + (other.teacherName || "অন্য শিক্ষক") + " — এটা আর নেওয়া যাবে না");
     return;
   }
   if(!fbAuthUser || !fbAuthUser.uid){ toast("সার্ভারে লগইন হয়নি — অ্যাপ বন্ধ করে আবার শিক্ষক লগইন করুন"); return; }
   var prev = (ctClaims && ctClaims[fbAuthUser.uid]) || {};
   var payload = { phone:teacherPhone, at:prev.at || new Date().toISOString(),
-    claimedClass:cls, claimedAt:new Date().toISOString(), teacherName:ui.teacherName || "শিক্ষক" };
+    claimedClass:cls, claimedSection:sec, claimedAt:new Date().toISOString(), teacherName:ui.teacherName || "শিক্ষক" };
   if(prev.photo) payload.photo = prev.photo;
   var done = function(ok){
     if(ok){
       if(!ctClaims) ctClaims = {};
       ctClaims[fbAuthUser.uid] = payload;
-      toast("আপনি এখন " + cls + " শ্রেণির ক্লাস টিচার");
+      toast("আপনি এখন " + ctLabel(cls, sec));
       render(); fetchClassTeacherClaims(true);
     } else toast("ক্লাস নেওয়া যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন");
   };
@@ -8761,7 +8898,7 @@ function saveTeacherOwnPhoto(url){
   var write = function(prev){
     prev = prev || {};
     var payload = { phone:teacherPhone, at:prev.at || new Date().toISOString(), photo:url };
-    if(prev.claimedClass){ payload.claimedClass=prev.claimedClass; payload.claimedAt=prev.claimedAt||""; payload.teacherName=prev.teacherName||ui.teacherName||""; }
+    if(prev.claimedClass){ payload.claimedClass=prev.claimedClass; payload.claimedSection=secNorm(prev.claimedSection); payload.claimedAt=prev.claimedAt||""; payload.teacherName=prev.teacherName||ui.teacherName||""; }
     var done = function(ok){
       if(ok){ if(!ctClaims) ctClaims = {}; ctClaims[fbAuthUser.uid] = payload; toast("আপনার প্রোফাইল ছবি সংরক্ষণ হয়েছে"); render(); }
       else toast("ছবি এই ফোনে রাখা হয়েছে — ইন্টারনেট এলে আবার চেষ্টা করুন");
@@ -8779,14 +8916,15 @@ function saveTeacherOwnPhoto(url){
 function teacherProfileCardHtml(){
   if(!isTeacher() || isAdmin()) return "";
   var photo = teacherOwnPhoto();
-  var mine = ctMyClass();
+  var mineC = ctMyClaim();
+  var mine = mineC ? mineC.className : "";
   return '<section class="card" style="border:2px solid var(--accent);margin-bottom:12px">'
     + '<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">'
     + (safeImg(photo) ? '<img src="' + safeImg(photo) + '" alt="" style="width:76px;height:76px;border-radius:999px;object-fit:cover" />'
                       : '<span class="avatar-fallback" style="width:76px;height:76px;border-radius:999px">' + icon("users") + '</span>')
     + '<div style="flex:1;min-width:160px"><b style="font-size:19px">' + esc(ui.teacherName || "শিক্ষক") + '</b>'
     + '<div class="dim small">ফোন: ' + esc(teacherPhone) + '</div>'
-    + (mine ? '<div style="margin-top:4px"><b>👨‍🏫 ' + esc(mine) + ' শ্রেণির ক্লাস টিচার</b></div>'
+    + (mine ? '<div style="margin-top:4px"><b>👨‍🏫 ' + esc(ctLabel(mine, mineC.section)) + '</b></div>'
             : '<div class="dim" style="margin-top:4px">এখনো ক্লাস টিচার হননি</div>')
     + '</div></div>'
     + '<div class="row-btns" style="margin-top:12px">'
@@ -8796,24 +8934,32 @@ function teacherProfileCardHtml(){
 }
 function ctClaimCardHtml(){
   if(!isTeacher() || isAdmin()) return "";
-  var mine = ctMyClass();
-  if(mine){
-    var n = D.students.filter(function(x){ return x.className === mine; }).length;
+  var mineC = ctMyClaim();
+  if(mineC){
+    var n = D.students.filter(function(x){ return ctStudentVisible(x); }).length;
     return '<section class="card" style="border:2px solid var(--gold);margin-bottom:12px">'
-      + '<h2 class="sec-title" style="font-size:16px">👨‍🏫 আপনি ' + esc(mine) + ' শ্রেণির ক্লাস টিচার</h2>'
-      + '<p class="dim small" style="margin:0">এই ক্লাসের ' + bnNum(n) + ' জন শিক্ষার্থীর তথ্য শুধু আপনি দেখতে পারবেন, আর তাদের বার্তা পাঠাতে পারবেন <b>শিক্ষক বার্তা</b> ট্যাব থেকে। অন্য ক্লাসের শিক্ষার্থী আপনার কাছে আসবে না।</p></section>';
+      + '<h2 class="sec-title" style="font-size:16px">👨‍🏫 আপনি ' + esc(ctLabel(mineC.className, mineC.section)) + '</h2>'
+      + '<p class="dim small" style="margin:0">এই ' + (mineC.section ? "শাখার" : "ক্লাসের") + ' ' + bnNum(n) + ' জন শিক্ষার্থীর তথ্য শুধু আপনি দেখতে পারবেন, আর তাদের বার্তা পাঠাতে পারবেন <b>শিক্ষক বার্তা</b> ট্যাব থেকে। অন্য ক্লাস/শাখার শিক্ষার্থী আপনার কাছে আসবে না।</p></section>';
   }
   var win = ctWinners(ctClaims, ctResetMap());
   var opts = (D.classes || []).map(function(c){
-    var w = win[c] || ctTeacherOfClass(c);
-    var taken = w && w.phone !== normPhone(teacherPhone);
-    return '<option value="' + esc(c) + '"' + (taken ? " disabled" : "") + '>' + esc(c) + ' শ্রেণী'
-      + (taken ? " — ক্লাস টিচার: " + esc(w.teacherName || "অন্য শিক্ষক") : "") + '</option>';
+    var taken = [];
+    Object.keys(win).forEach(function(k){
+      var w = win[k];
+      if(w.claimedClass === c) taken.push((w.claimedSection ? w.claimedSection + " শাখা" : "পুরো ক্লাস") + ": " + (w.teacherName || "অন্য শিক্ষক"));
+    });
+    (D.teachers || []).forEach(function(t){
+      if(t.claimedClass === c && !taken.length)
+        taken.push((secNorm(t.claimedSection) ? secNorm(t.claimedSection) + " শাখা" : "পুরো ক্লাস") + ": " + (t.name || "অন্য শিক্ষক"));
+    });
+    return '<option value="' + esc(c) + '">' + esc(c) + ' শ্রেণী'
+      + (taken.length ? " — ক্লাস টিচার (" + esc(taken.join(", ")) + ")" : "") + '</option>';
   }).join("");
   return '<section class="card" style="border:2px solid var(--gold);margin-bottom:12px">'
     + '<h2 class="sec-title" style="font-size:16px">👨‍🏫 আপনার ক্লাস বেছে নিন</h2>'
-    + '<p class="dim small">যে ক্লাসটা প্রথমে নেবেন, আপনি সেই ক্লাসের <b>ক্লাস টিচার</b> হবেন। শুধু ওই ক্লাসের শিক্ষার্থীদের তথ্য দেখতে ও তাদের বার্তা পাঠাতে পারবেন। যে ক্লাসের ক্লাস টিচার ইতিমধ্যে আছে, সেই ক্লাস আর নেওয়া যাবে না।</p>'
+    + '<p class="dim small">যে ক্লাসটা প্রথমে নেবেন, আপনি সেই ক্লাসের <b>ক্লাস টিচার</b> হবেন। একই ক্লাসে দুই শাখা থাকলে <b>ক শাখা</b> আর <b>খ শাখার</b> ক্লাস টিচার আলাদা শিক্ষক হতে পারবেন — শাখা বেছে নিন। শাখা না বাছলে পুরো ক্লাসটাই আপনার হবে। যে ক্লাস/শাখার ক্লাস টিচার ইতিমধ্যে আছে, সেটা আর নেওয়া যাবে না।</p>'
     + '<form data-form="ct-claim"><label class="f"><span>ক্লাস</span><select name="className" required aria-label="ক্লাস">' + opts + '</select></label>'
+    + '<label class="f"><span>শাখা</span>' + sectionSelectHtml("section", "", "সব শাখা (পুরো ক্লাস)") + '</label>'
     + '<button type="submit" class="btn wide">এই ক্লাসের ক্লাস টিচার হোন</button></form></section>';
 }
 /* ---- teacher <-> student messages (classTeacherMessages/<sid>) ---- */
@@ -8881,14 +9027,15 @@ function ctThreadHtml(sid, ownFrom){
 }
 /* Teacher side: my class students + threads (শিক্ষক বার্তা tab). */
 function ctTeacherStudentsHtml(){
-  var cls = ctMyClass();
+  var claim = ctMyClaim();
+  var cls = claim ? claim.className : "";
   if(!cls) return "";
   if(ui.ctThreadSid){
     var st = D.students.filter(function(x){ return String(x.id) === String(ui.ctThreadSid); })[0];
-    if(st && st.className === cls){
+    if(st && ctStudentVisible(st)){
       ctFetchThread(st.id, false);
       return '<section class="card"><button type="button" class="btn ghost small" data-act="ct-back">← সব শিক্ষার্থী</button>'
-        + '<h2 class="sec-title" style="font-size:16px;margin-top:10px">💬 ' + esc(st.name) + ' <span class="dim small">রোল: ' + esc(bnNum(Number(st.roll) || st.roll)) + ' • ' + esc(cls) + ' শ্রেণী</span></h2>'
+        + '<h2 class="sec-title" style="font-size:16px;margin-top:10px">💬 ' + esc(st.name) + ' <span class="dim small">রোল: ' + esc(bnNum(Number(st.roll) || st.roll)) + ' • ' + esc(classSecLabel(cls, st.section)) + '</span></h2>'
         + ctThreadHtml(st.id, "teacher")
         + '<form data-form="ct-send" class="wa-inputbar"><input type="hidden" name="sid" value="' + esc(st.id) + '" />'
         + '<textarea name="text" rows="1" required placeholder="শিক্ষার্থীকে বার্তা লিখুন…" aria-label="বার্তা"></textarea>'
@@ -8896,7 +9043,7 @@ function ctTeacherStudentsHtml(){
     }
     ui.ctThreadSid = null;
   }
-  var list = D.students.filter(function(x){ return x.className === cls; });
+  var list = D.students.filter(function(x){ return ctStudentVisible(x); });
   list.sort(function(a, b){ return (Number(a.roll) || 0) - (Number(b.roll) || 0); });
   var html = '<section class="card"><h2 class="sec-title" style="font-size:16px">💬 আমার ক্লাসের শিক্ষার্থী (' + bnNum(list.length) + ')</h2>'
     + '<p class="dim small" style="margin-top:0">শিক্ষার্থীর নামে চাপ দিলে তার সঙ্গে বার্তা আদান-প্রদান হবে। অন্য ক্লাসের শিক্ষার্থী এখানে আসে না।</p>';
@@ -8904,7 +9051,7 @@ function ctTeacherStudentsHtml(){
   html += list.map(function(x){
     return '<button type="button" class="person" data-act="ct-open" data-id="' + esc(x.id) + '">'
       + (safeImg(x.photo) ? '<img src="' + safeImg(x.photo) + '" alt="" />' : '<span class="avatar-fallback">' + icon("grad") + '</span>')
-      + '<span><b>' + esc(x.name) + '</b><small>রোল: ' + esc(bnNum(Number(x.roll) || x.roll)) + '</small></span>'
+      + '<span><b>' + esc(x.name) + '</b><small>রোল: ' + esc(bnNum(Number(x.roll) || x.roll)) + (secLabel(x.section) ? ' • ' + esc(secLabel(x.section)) : '') + '</small></span>'
       + '<span class="chev">' + icon("chev") + '</span></button>';
   }).join("");
   return html + '</section>';
@@ -8919,7 +9066,7 @@ function ctFetchTeacherProfiles(){
     if(!val || typeof val !== "object") return;
     Object.keys(val).forEach(function(ph){
       var p = val[ph];
-      if(p && p.claimedClass) ctProfileByClass[p.claimedClass] = p;
+      if(p && p.claimedClass){ ctProfileByClass[ctKey(p.claimedClass, p.claimedSection)] = p; ctProfileByClass[p.claimedClass] = p; }
     });
     if(ui.tab === "classteacher") render();
   };
@@ -8938,7 +9085,7 @@ function classTeacherTabHtml(){
     html += rows.length ? rows.map(function(t){
       return '<div class="person" style="cursor:default">'
         + (safeImg(t.photo) ? '<img src="' + safeImg(t.photo) + '" alt="" />' : '<span class="avatar-fallback">' + icon("users") + '</span>')
-        + '<span><b>' + esc(t.name) + '</b><small>👨‍🏫 ' + esc(t.claimedClass) + ' শ্রেণির ক্লাস টিচার</small></span></div>';
+        + '<span><b>' + esc(t.name) + '</b><small>👨‍🏫 ' + esc(ctLabel(t.claimedClass, t.claimedSection)) + '</small></span></div>';
     }).join("") : '<div class="card empty">এখনো কোনো শিক্ষক ক্লাস নেননি।</div>';
     return html;
   }
@@ -8952,16 +9099,16 @@ function classTeacherTabHtml(){
   ui.ctSid = kid.id;
   if(kids.length > 1){
     html += '<div class="filter-row">' + kids.map(function(k){
-      return '<button type="button" class="mini-btn' + (String(k.id) === String(kid.id) ? " gold" : "") + '" data-act="ct-pick-child" data-id="' + esc(k.id) + '">' + esc(k.name) + ' (' + esc(k.className) + ')</button>';
+      return '<button type="button" class="mini-btn' + (String(k.id) === String(kid.id) ? " gold" : "") + '" data-act="ct-pick-child" data-id="' + esc(k.id) + '">' + esc(k.name) + ' (' + esc(classSecLabel(k.className, k.section)) + ')</button>';
     }).join("") + '</div>';
   }
   ctFetchTeacherProfiles();
-  var ct = ctTeacherOfClass(kid.className);
+  var ct = ctTeacherOfClass(kid.className, kid.section);
   html += '<section class="card"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">'
     + (ct && safeImg(ct.photo) ? '<img src="' + safeImg(ct.photo) + '" alt="" style="width:64px;height:64px;border-radius:999px;object-fit:cover" />' : "")
     + '<h2 class="sec-title" style="font-size:16px;margin:0">👨‍🏫 আপনার ক্লাস টিচার: '
     + esc(ct && ct.teacherName ? ct.teacherName : "এখনো ঠিক হয়নি") + '</h2></div>'
-    + '<p class="dim small" style="margin-top:0">' + esc(kid.className) + ' শ্রেণী • ' + esc(kid.name)
+    + '<p class="dim small" style="margin-top:0">' + esc(classSecLabel(kid.className, kid.section)) + ' • ' + esc(kid.name)
     + (ct ? ' — ক্লাস টিচারের বার্তা শুধু আপনিই দেখতে পাবেন, উত্তরও দিতে পারবেন।' : ' — এই ক্লাসের ক্লাস টিচার ঠিক হলেই এখানে বার্তা আসবে।') + '</p>';
   if(ct){
     ctFetchThread(kid.id, false);
@@ -9059,7 +9206,7 @@ function stashHomeworkDraft(){
   var f=document.querySelector('form[data-form="homework"]');
   if(!f) return;
   function gv(n){ var el=f.querySelector('[name="'+n+'"]'); return el?el.value:""; }
-  ui.homeworkDraft={ className:gv("className"), subject:gv("subject"), text:gv("text"), dueDate:gv("dueDate") };
+  ui.homeworkDraft={ className:gv("className"), section:gv("section"), subject:gv("subject"), text:gv("text"), dueDate:gv("dueDate") };
 }
 function homeworkPhotosViewHtml(h, ph){
   return '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">' + ph.map(function(p, i){
@@ -9143,7 +9290,13 @@ function homeworkHtml(){
   var hScope = guardianClassScope();
   html += classFilterRow("homework-class", ui.homeworkClass, hScope);
   var list = homeworkToArray(D.homework || []).filter(function(h){
-    if(hScope) return hScope.indexOf(h.className)>=0 && (hScope.length<2 || ui.homeworkClass==="সব ক্লাস" || h.className===ui.homeworkClass);
+    if(hScope){
+      if(hScope.indexOf(h.className)<0) return false;
+      if(hScope.length>=2 && ui.homeworkClass!=="সব ক্লাস" && h.className!==ui.homeworkClass) return false;
+      var hs = secNorm(h.section);
+      if(hs){ var ms = mySectionForClass(h.className); if(ms && ms!==hs) return false; }
+      return true;
+    }
     return ui.homeworkClass==="সব ক্লাস" || h.className===ui.homeworkClass; });
   /* No early return on empty: a teacher must still reach the add form
      below to give the FIRST homework for an empty class. */
@@ -9151,7 +9304,7 @@ function homeworkHtml(){
   html += list.map(function(h){
     var ph = Array.isArray(h.photos)?h.photos.filter(Boolean):[];
     return '<article class="notice"><h3 style="font-size:15px">'+esc(h.subject||"হোমওয়ার্ক")+'</h3>'
-      + '<div class="meta">শ্রেণী: '+esc(h.className||"")+(h.teacher?' • '+esc(h.teacher):"")+(h.dueDate?' • জমা: '+fmtDateBn(h.dueDate):"")+' • '+fmtDateBn(h.createdAt)+(ph.length?' • 📷 ছবি আছে':"")+'</div>'
+      + '<div class="meta">শ্রেণী: '+esc(classSecLabel(h.className||"", h.section))+(h.teacher?' • '+esc(h.teacher):"")+(h.dueDate?' • জমা: '+fmtDateBn(h.dueDate):"")+' • '+fmtDateBn(h.createdAt)+(ph.length?' • 📷 ছবি আছে':"")+'</div>'
       + '<p>'+esc(h.text||"")+'</p>'+(ph.length?homeworkPhotosViewHtml(h, ph):"")+'</article>';
   }).join("");
   if(isTeacher()){
@@ -9159,6 +9312,7 @@ function homeworkHtml(){
     html += '<section class="card"><h2 class="sec-title">'+icon("grad")+' হোমওয়ার্ক দিন</h2>'
       + '<form data-form="homework">'
       + '<label class="f"><span>শ্রেণী</span><select name="className" aria-label="শ্রেণী">'+teacherClassOptions(d?d.className:"")+'</select></label>'
+      + '<label class="f"><span>শাখা</span>' + sectionSelectHtml("section", d?d.section:"", "সব শাখা") + '</label>'
       + '<label class="f"><span>বিষয়</span><input type="text" name="subject" required placeholder="যেমন: গণিত" aria-label="বিষয়" value="'+esc(d?d.subject:"")+'" /></label>'
       + '<label class="f"><span>হোমওয়ার্ক</span><textarea name="text" required placeholder="হোমওয়ার্কের বিস্তারিত লিখুন" aria-label="হোমওয়ার্ক">'+esc(d?d.text:"")+'</textarea></label>'
       + '<label class="f"><span>জমা দেওয়ার তারিখ</span><input type="date" name="dueDate" aria-label="জমা দেওয়ার তারিখ" value="'+esc(d?d.dueDate:"")+'" /></label>'
@@ -9173,6 +9327,7 @@ function adminHomeworkHtml(){
     + '<p class="dim small">ক্লাস আর বিষয় লিখে হোমওয়ার্ক দিন — শুধু ওই ক্লাসের শিক্ষার্থীরা দেখতে পাবেন। শিক্ষকও (শিক্ষক হিসেবে লগইন থাকলে) হোমওয়ার্ক দিতে পারেন।</p>'
     + '<form data-form="homework">'
     + '<label class="f"><span>শ্রেণী</span><select name="className" aria-label="শ্রেণী">'+D.classes.map(function(c){ return "<option"+(d&&d.className===c?" selected":"")+">"+esc(c)+"</option>"; }).join("")+"</select></label>"
+    + '<label class="f"><span>শাখা</span>' + sectionSelectHtml("section", d?d.section:"", "সব শাখা") + '</label>'
     + '<label class="f"><span>বিষয়</span><input type="text" name="subject" required placeholder="যেমন: গণিত" aria-label="বিষয়" value="'+esc(d?d.subject:"")+'" /></label>'
     + '<label class="f"><span>হোমওয়ার্ক</span><textarea name="text" required placeholder="হোমওয়ার্কের বিস্তারিত লিখুন…" aria-label="হোমওয়ার্ক">'+esc(d?d.text:"")+'</textarea></label>'
     + '<label class="f"><span>জমা দেওয়ার তারিখ</span><input type="date" name="dueDate" aria-label="জমা দেওয়ার তারিখ" value="'+esc(d?d.dueDate:"")+'" /></label>'
@@ -9182,7 +9337,7 @@ function adminHomeworkHtml(){
   html += '<h3 style="margin:4px 0 10px">সব হোমওয়ার্ক ('+bnNum(list.length)+')</h3>';
   if(!list.length) html += '<div class="card empty">এখনো কোনো হোমওয়ার্ক নেই।</div>';
   else html += list.map(function(h){
-    return '<div class="person" style="cursor:default"><span><b>'+esc(h.subject||"")+'</b><small>'+esc(h.className||"")+(h.dueDate?' • জমা: '+fmtDateBn(h.dueDate):"")+((h.photos||[]).length?' • 📷 ছবি আছে':"")+'</small></span>'
+    return '<div class="person" style="cursor:default"><span><b>'+esc(h.subject||"")+'</b><small>'+esc(classSecLabel(h.className||"", h.section))+(h.dueDate?' • জমা: '+fmtDateBn(h.dueDate):"")+((h.photos||[]).length?' • 📷 ছবি আছে':"")+'</small></span>'
       + '<button type="button" class="mini-btn danger" data-act="ask-delete" data-kind="homework" data-id="'+esc(h.id)+'\" data-label="এই হোমওয়ার্কটি মুছে ফেলবেন?">মুছুন</button></div>';
   }).join("");
   return html;
@@ -9463,7 +9618,7 @@ function studentRegisterHtml(){
     + classes.map(function(c){ return "<option>"+esc(c)+"</option>"; }).join("")
     + '</select></label>'
     + '<label class="f"><span>রোল নম্বর</span><input type="text" name="roll" inputmode="numeric" required placeholder="যেমন: ৫" aria-label="রোল নম্বর" /></label>'
-    + '<label class="f"><span>বিভাগ / শাখা (ঐচ্ছিক)</span><input type="text" name="section" placeholder="যেমন: ক" aria-label="বিভাগ / শাখা" /></label>'
+    + '<label class="f"><span>শাখা (ঐচ্ছিক)</span>' + sectionSelectHtml("section", "", "শাখা ঠিক হয়নি") + '</label>'
     + '<label class="f"><span>ফোন নম্বর</span><input type="tel" name="username" id="student-register-phone" autocomplete="username" inputmode="tel" required placeholder="01XXXXXXXXX" aria-label="ফোন নম্বর" /></label>'
     + '<label class="f"><span>পাসওয়ার্ড (অন্তত ৪ অক্ষর)</span><span class="pw-wrap"><input type="password" name="password" id="student-register-password" autocomplete="new-password" required aria-label="পাসওয়ার্ড" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
     + '<label class="f"><span>পাসওয়ার্ড আবার দিন</span><span class="pw-wrap"><input type="password" name="password2" required aria-label="পাসওয়ার্ড আবার দিন" /><button type="button" class="pw-eye" data-act="toggle-pw" aria-label="পাসওয়ার্ড দেখান/লুকান">'+icon("eye","sm")+'</button></span></label>'
@@ -11291,10 +11446,11 @@ function adminNoticesHtml(){
   var ed = ui.editNoticeId ? D.notices.filter(function(n){ return n.id===ui.editNoticeId; })[0] : null;
   /* Keep the targeting pickers in step with the notice being edited:
      when a different notice is opened for editing, reset them from it. */
-  var edT = ed ? noticeTarget(ed) : { type:"all", className:"", studentId:"" };
+  var edT = ed ? noticeTarget(ed) : { type:"all", className:"", section:"", studentId:"" };
   if(ui.editNoticeId !== ui.noticeEditFor){
     ui.noticeEditFor = ui.editNoticeId;
     ui.noticeTargetType = edT.type;
+    ui.noticeTargetSection = edT.section || "";
     ui.noticeTargetClass = edT.className || (D.classes[0]||"");
     ui.noticeTargetStudentId = edT.studentId || "";
     ui.pendingNoticeFiles = ed && Array.isArray(ed.files) ? ed.files.slice() : [];
@@ -11313,10 +11469,11 @@ function adminNoticesHtml(){
     + '<label class="f" id="noticeTargetClassRow"'+(ui.noticeTargetType==="all"?' style="display:none"':"")+'><span>ক্লাস বেছে নিন</span><select name="targetClass" data-change="notice-target-class" aria-label="ক্লাস বেছে নিন">'
     + D.classes.map(function(c){ return "<option"+(ntClass===c?" selected":"")+">"+esc(c)+"</option>"; }).join("")
     + '</select></label>'
+    + '<label class="f" id="noticeTargetSectionRow"'+(ui.noticeTargetType!=="class"?' style="display:none"':"")+'><span>শাখা বেছে নিন</span>' + sectionSelectHtml("targetSection", ui.noticeTargetSection||"", "সব শাখা") + '</label>'
     + '<label class="f" id="noticeTargetStudentRow"'+(ui.noticeTargetType!=="student"?' style="display:none"':"")+'><span>ছাত্র বেছে নিন</span><select name="targetStudentId" aria-label="ছাত্র বেছে নিন">'
     + (ntStudents.length ? ntStudents.map(function(s){ return '<option value="'+esc(s.id)+'\"'+(ui.noticeTargetStudentId===s.id?" selected":"")+">"+esc(s.name)+" — রোল "+esc(bnNum(Number(s.roll)||s.roll))+"</option>"; }).join("") : '<option value="">এই ক্লাসে কোনো শিক্ষার্থী নেই</option>')
     + '</select></label>'
-    + '<p class="dim small" style="margin:-4px 0 10px">“নির্দিষ্ট ক্লাস” হলে শুধু ওই ক্লাসের শিক্ষার্থীরা দেখবেন; “নির্দিষ্ট ছাত্র” হলে শুধু ওই ছাত্রই দেখবেন। লগইন না করা দর্শক শুধু “সবাই” নোটিশ দেখেন।</p>'
+    + '<p class="dim small" style="margin:-4px 0 10px">“নির্দিষ্ট ক্লাস” হলে শুধু ওই ক্লাসের শিক্ষার্থীরা দেখবেন — শাখা বাছলে শুধু ওই শাখার; “নির্দিষ্ট ছাত্র” হলে শুধু ওই ছাত্রই দেখবেন। লগইন না করা দর্শক শুধু “সবাই” নোটিশ দেখেন।</p>'
     + '<label class="f check"><input type="checkbox" name="urgent"'+(ed&&ed.urgent?" checked":"")+' / aria-label="জরুরি নোটিশ" /> জরুরি নোটিশ হিসেবে চিহ্নিত করুন</label>'
     + '<div class="f" id="noticeFilesRow">'+noticeFilesFormHtml()+'</div>'
     + '<div class="row-btns"><button type="submit" class="btn">'+icon("check","sm")+" "+(ed?"সংরক্ষণ করুন":"নোটিশ প্রকাশ করুন")+"</button>"
@@ -11375,7 +11532,7 @@ function adminStudentsHtml(){
     + '<label class="f"><span>পিতার নাম (ঐচ্ছিক)</span><input type="text" name="fatherName" value="'+esc(ed?ed.fatherName:"")+'" / aria-label="পিতার নাম" /></label>'
     + '<label class="f"><span>মাতার নাম (ঐচ্ছিক)</span><input type="text" name="motherName" value="'+esc(ed?ed.motherName:"")+'" / aria-label="মাতার নাম" /></label>'
     + '<label class="f"><span>আইডি নম্বর (ঐচ্ছিক)</span><input type="text" name="idNumber" value="'+esc(ed?ed.idNumber:"")+'" / aria-label="আইডি নম্বর" /></label>'
-    + '<label class="f"><span>বিভাগ (ঐচ্ছিক)</span><input type="text" name="section" value="'+esc(ed?ed.section:"")+'" / aria-label="বিভাগ" /></label>'
+    + '<label class="f"><span>শাখা (ঐচ্ছিক)</span>' + sectionSelectHtml("section", ed?ed.section:"", "শাখা ঠিক হয়নি") + '</label>'
     + '<div class="idcard-scan" style="border:1px dashed var(--gold);border-radius:12px;padding:10px 12px;margin:8px 0 12px">'
     + '<p class="dim small" style="margin:0 0 8px">🪪 আইডি কার্ড থাকলে স্ক্যান করলেই নাম, রোল, ক্লাস, ফোন, পিতা-মাতার নাম, আইডি নম্বর ও বিভাগ নিজে বসে যাবে — সেভ হবে না, আগে দেখে ঠিক করে নিন।</p>'
     + '<div class="row-btns"><button type="button" class="btn gold" data-act="idcard-scan-camera">🪪 আইডি কার্ড স্ক্যান — ক্যামেরা</button>'
@@ -11401,7 +11558,7 @@ function adminStudentsHtml(){
   html += list.map(function(x){
     return '<div class="list-row">'
       + (safeImg(x.photo)?'<img src="'+safeImg(x.photo)+'" alt="" />':"")
-      + '<div class="grow"><b>'+esc(x.name)+'</b><small>'+esc(x.className)+" • রোল "+esc(bnNum(Number(x.roll)||x.roll))+'</small>'
+      + '<div class="grow"><b>'+esc(x.name)+'</b><small>'+esc(classSecLabel(x.className, x.section))+" • রোল "+esc(bnNum(Number(x.roll)||x.roll))+'</small>'
       + (studentGuardianPhones(x).length?'<small>শিক্ষার্থীর ফোন: '+studentGuardianPhones(x).map(function(p){ return esc(p); }).join(", ")+"</small>":"")
       + guardianContactRowHtml({student: x, inThread: false})+"</div>"
       + '<button type="button" class="mini-btn" data-act="student-edit" data-id="'+esc(x.id)+'\">সম্পাদনা</button>'
@@ -11553,7 +11710,7 @@ function adminTeachersHtml(){
   html += D.teachers.map(function(t){
     return '<div class="list-row">'
       + (safeImg(t.photo)?'<img src="'+safeImg(t.photo)+'" alt="" />':"")
-      + '<div class="grow"><b>'+esc(t.name)+'</b>'+(t.claimedClass?' <span class="pill gold">👨‍🏫 '+esc(t.claimedClass)+' শ্রেণির ক্লাস টিচার</span>':"")+'<small>'+esc(teacherListSubHtml(t))+'</small>'
+      + '<div class="grow"><b>'+esc(t.name)+'</b>'+(t.claimedClass?' <span class="pill gold">👨‍🏫 '+esc(ctLabel(t.claimedClass, t.claimedSection))+'</span>':"")+'<small>'+esc(teacherListSubHtml(t))+'</small>'
       + (t.phone?'<small>ফোন: '+esc(t.phone)+"</small>":"") + (t.phone ? (teacherAccountByPhone(t.phone) ? '<small>শিক্ষক অ্যাকাউন্ট: আছে</small>' : '<small>শিক্ষক অ্যাকাউন্ট: নেই — শিক্ষককে সাইন আপ করতে বলুন</small>') : "")+"</div>"
       + (t.claimedClass && t.phone ? '<button type="button" class="mini-btn" data-act="ct-reset" data-phone="'+esc(normPhone(t.phone))+'" data-name="'+esc(t.name)+'">ক্লাস টিচার বাতিল</button>' : "")
       + '<button type="button" class="mini-btn" data-act="teacher-edit" data-id="'+esc(t.id)+'\">সম্পাদনা</button>'
@@ -12829,7 +12986,7 @@ document.addEventListener("click", function(e){
     var _rph = normPhone(el.getAttribute("data-phone")||"");
     if(!D.classTeacherReset) D.classTeacherReset = {};
     D.classTeacherReset[_rph] = new Date().toISOString();
-    (D.teachers||[]).forEach(function(t){ if(normPhone(t.phone||"")===_rph) t.claimedClass = ""; });
+    (D.teachers||[]).forEach(function(t){ if(normPhone(t.phone||"")===_rph){ t.claimedClass = ""; t.claimedSection = ""; } });
     save(); render(); toast("ক্লাস টিচার বাতিল করা হয়েছে — ক্লাসটা এখন আবার নেওয়া যাবে");
   }
   else if(act==="open-login"){
@@ -13080,7 +13237,7 @@ document.addEventListener("click", function(e){
     });
   }
   else if(act==="notice-edit"){ ui.editNoticeId=el.getAttribute("data-id"); render(); window.scrollTo(0,0); }
-  else if(act==="notice-cancel-edit"){ ui.editNoticeId=null; ui.noticeTargetType=null; ui.noticeTargetClass=""; ui.noticeTargetStudentId=""; ui.noticeEditFor=null; ui.pendingNoticeFiles=[]; render(); }
+  else if(act==="notice-cancel-edit"){ ui.editNoticeId=null; ui.noticeTargetType=null; ui.noticeTargetClass=""; ui.noticeTargetSection=""; ui.noticeTargetStudentId=""; ui.noticeEditFor=null; ui.pendingNoticeFiles=[]; render(); }
   else if(act==="student-edit"){ ui.editStudentId=el.getAttribute("data-id"); ui.pendingStudentPhoto=""; clearPhotoPickState("student"); render(); window.scrollTo(0,0); }
   else if(act==="student-cancel-edit"){ ui.editStudentId=null; ui.pendingStudentPhoto=""; clearPhotoPickState("student"); render(); }
   else if(act==="teacher-edit"){ ui.editTeacherId=el.getAttribute("data-id"); ui.pendingTeacherPhoto=""; clearPhotoPickState("teacher"); ui.teacherSubjectsEdit=null; ui.teacherClassesEdit=null; ui.teacherClassSubjectsEdit=null; render(); window.scrollTo(0,0); }
@@ -13445,9 +13602,10 @@ document.addEventListener("change", function(e){
   else if(c==="teacher-att-date"){ ui.teacherAttDate=el.value; render(); }
   else if(c==="notice-target-type"){
     ui.noticeTargetType=el.value;
-    var ncr=document.getElementById("noticeTargetClassRow"), nsr=document.getElementById("noticeTargetStudentRow");
+    var ncr=document.getElementById("noticeTargetClassRow"), nsr=document.getElementById("noticeTargetStudentRow"), nsec=document.getElementById("noticeTargetSectionRow");
     if(ncr) ncr.style.display = el.value==="all" ? "none" : "";
     if(nsr) nsr.style.display = el.value==="student" ? "" : "none";
+    if(nsec) nsec.style.display = el.value==="class" ? "" : "none";
     if(el.value==="student") refreshNoticeStudentOptions();
   }
   else if(c==="notice-target-class"){ ui.noticeTargetClass=el.value; ui.noticeTargetStudentId=""; refreshNoticeStudentOptions(); }
@@ -14207,19 +14365,20 @@ document.addEventListener("submit", function(e){
     var data={ title:v("title"), body:v("body"),
       audience: tType==="all" ? "সবার জন্য" : tClass,
       targetType:tType, targetClass: tType==="all" ? "" : tClass,
+      targetSection: tType==="class" ? secNorm(v("targetSection")) : "",
       targetStudentId: tStudent ? tStudent.id : "", targetStudentName: tStudent ? tStudent.name : "", targetStudentRoll: tStudent ? tStudent.roll : "",
       urgent: !!fd.get("urgent"),
       files:(ui.pendingNoticeFiles||[]).filter(Boolean).slice(0,NOTICE_FILES_MAX) };
     var noticeIsNew=false;
     if(ui.editNoticeId){
-      D.notices.forEach(function(n){ if(n.id===ui.editNoticeId){ n.title=data.title; n.body=data.body; n.audience=data.audience; n.targetType=data.targetType; n.targetClass=data.targetClass; n.targetStudentId=data.targetStudentId; n.targetStudentName=data.targetStudentName; n.targetStudentRoll=data.targetStudentRoll; n.urgent=data.urgent; n.files=data.files; } });
+      D.notices.forEach(function(n){ if(n.id===ui.editNoticeId){ n.title=data.title; n.body=data.body; n.audience=data.audience; n.targetType=data.targetType; n.targetClass=data.targetClass; n.targetSection=data.targetSection; n.targetStudentId=data.targetStudentId; n.targetStudentName=data.targetStudentName; n.targetStudentRoll=data.targetStudentRoll; n.urgent=data.urgent; n.files=data.files; } });
       ui.editNoticeId=null;
     } else {
       data.id=uid(); data.createdAt=new Date().toISOString();
       D.notices.unshift(data);
       noticeIsNew = true;
     }
-    ui.noticeTargetType=null; ui.noticeTargetClass=""; ui.noticeTargetStudentId=""; ui.noticeEditFor=null;
+    ui.noticeTargetType=null; ui.noticeTargetClass=""; ui.noticeTargetSection=""; ui.noticeTargetStudentId=""; ui.noticeEditFor=null;
     ui.pendingNoticeFiles=[];
     render();
     var noticeSave = save();
@@ -14316,7 +14475,7 @@ document.addEventListener("submit", function(e){
     /* Always persist the profile itself (name/class/roll/email) on the
        own account first — even if the school record match fails, the
        boxes must never come back empty. */
-    persistMyProfile({ name:String(v("name")||"").trim(), className:v("className"), roll:String(v("roll")||"").trim(), email:slEmail });
+    persistMyProfile({ name:String(v("name")||"").trim(), className:v("className"), roll:String(v("roll")||"").trim(), section:v("section")||"", email:slEmail });
     /* Already has own record: this form is a profile EDIT — saving it
        must never "mismatch" against the school record (27 Dec). */
     if(ownStudentRecords().length){
@@ -14760,18 +14919,18 @@ document.addEventListener("submit", function(e){
     });
   }
   else if(kind==="ct-claim"){
-    ctClaimClass(v("className"));
+    ctClaimClass(v("className"), v("section"));
   }
   else if(kind==="ct-send"){
     var _sid = v("sid"), _text = v("text");
     if(isTeacher() && !isAdmin()){
       var _st = D.students.filter(function(x){ return String(x.id)===String(_sid); })[0];
-      if(!_st || _st.className !== ctMyClass()){ toast("শুধু নিজের ক্লাসের শিক্ষার্থীকে বার্তা পাঠাতে পারবেন"); return; }
+      if(!_st || !ctStudentVisible(_st)){ toast("শুধু নিজের ক্লাস/শাখার শিক্ষার্থীকে বার্তা পাঠাতে পারবেন"); return; }
       ctSend(_sid, _text, true, _st, _st.className, teacherPhone);
     } else if(isGuardian()){
       var _kid = ownStudentRecords().filter(function(x){ return String(x.id)===String(_sid); })[0];
       if(!_kid){ toast("এটা আপনার তথ্য নয়"); return; }
-      var _ct = ctTeacherOfClass(_kid.className);
+      var _ct = ctTeacherOfClass(_kid.className, _kid.section);
       if(!_ct){ toast("আপনার ক্লাস টিচার এখনো ঠিক হয়নি"); return; }
       ctSend(_sid, _text, false, _kid, _kid.className, _ct.phone);
     } else { toast("লগইন করুন"); return; }
@@ -14908,7 +15067,7 @@ document.addEventListener("submit", function(e){
     if(!isAdmin() && !isTeacher()){ toast("শুধু অ্যাডমিন বা শিক্ষক হোমওয়ার্ক দিতে পারেন"); return; }
     if(!teacherClassAllowed(v("className"))){ toast("এই শ্রেণী আপনার তালিকায় নেই — শুধু নিজের ক্লাসের হোমওয়ার্ক দিতে পারবেন"); return; }
     if(!Array.isArray(D.homework)) D.homework=[];
-    var newHw = { id:uid(), className:v("className"), subject:v("subject"), text:v("text"), dueDate:v("dueDate"), photos:(ui.pendingHomeworkPhotos||[]).slice(0,HOMEWORK_PHOTOS_MAX), teacher: isAdmin() ? (currentAdmin()?currentAdmin().name:"অ্যাডমিন") : (ui.teacherName||"শিক্ষক"), createdAt:new Date().toISOString() };
+    var newHw = { id:uid(), className:v("className"), section:secNorm(v("section")), subject:v("subject"), text:v("text"), dueDate:v("dueDate"), photos:(ui.pendingHomeworkPhotos||[]).slice(0,HOMEWORK_PHOTOS_MAX), teacher: isAdmin() ? (currentAdmin()?currentAdmin().name:"অ্যাডমিন") : (ui.teacherName||"শিক্ষক"), createdAt:new Date().toISOString() };
     D.homework.unshift(newHw);
     ui.pendingHomeworkPhotos=[]; ui.homeworkDraft=null;
     render();
