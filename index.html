@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/khejur-bag-school/icon-512.png" />
 <link rel="manifest" href="/khejur-bag-school/manifest.json" />
 <meta name="theme-color" content="#1e3a8a" />
-<meta name="app-version" content="20261231-1830-complaintreply" />
+<meta name="app-version" content="20261231-1840-complaintpoll" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -7586,12 +7586,16 @@ function pushDeletionToPrivate(r){
     })); }
   return Promise.resolve(isLocalOnlyMode() && persistLocal());
 }
-var ownComplaintsChecked = false;
+var ownComplaintsChecked = 0; var complaintPollTimer = null;
 function fetchOwnComplaintReplies(){
-  if(ownComplaintsChecked || isAdmin() || !D.complaints.length) return;
+  if(isAdmin() || !D.complaints.length) return;
+  if(Date.now() - ownComplaintsChecked < 8000) return;
   var base = fcmDbBase();
   if(!base) return;
-  ownComplaintsChecked = true;
+  ownComplaintsChecked = Date.now();
+  if(ui.tab === "complaints" && !complaintPollTimer){
+    complaintPollTimer = setTimeout(function(){ complaintPollTimer = null; if(ui.tab === "complaints") fetchOwnComplaintReplies(); }, 12000);
+  }
   var changed = false;
   var chain = Promise.resolve();
   D.complaints.slice(0, 20).forEach(function(c){
